@@ -200,4 +200,43 @@ describe('simulationEngine', () => {
     // Numeric range skew raises utilization relative to hash even with bloom filter
     expect(dbRange?.utilizationPct).toBeGreaterThan(dbHash?.utilizationPct ?? 0);
   });
+
+  it('models hot vs warm vs cold storage tier latency and cost trade-offs', () => {
+    const req = {
+      name: 'Tier Test',
+      targetReadRps: 1000,
+      targetWriteRps: 200,
+      avgPayloadKb: 16,
+      totalDataSizeGb: 5000,
+      maxP95LatencyMs: 200,
+      minAvailabilityPct: 99.9,
+      peakMultiplier: 1,
+      requireAsyncWrite: false,
+      requireCdnForRead: false,
+    };
+    const make = (tier: 'hot' | 'warm' | 'cold'): DiagramState => ({
+      version: 1,
+      title: `Tier ${tier}`,
+      activeChallengeId: null,
+      nodes: [
+        createNode('c', 'client', 0, 0),
+        createNode('s3', 'object_storage', 240, 0, {
+          config: { replicas: 1, costPerReplicaUsd: 1000, latencyMs: 20, storageTier: tier },
+        }),
+      ],
+      edges: [{ id: 'e1', sourceId: 'c', targetId: 's3', label: 'HTTPS', protocol: 'HTTPS' }],
+      notes: [],
+      requirements: req,
+    });
+
+    const hot = runSimulation(make('hot'));
+    const warm = runSimulation(make('warm'));
+    const cold = runSimulation(make('cold'));
+    expect(hot.ok && warm.ok && cold.ok).toBe(true);
+    if (!hot.ok || !warm.ok || !cold.ok) return;
+
+    expect(cold.value.estimatedMonthlyCostUsd).toBeLessThan(warm.value.estimatedMonthlyCostUsd);
+    expect(warm.value.estimatedMonthlyCostUsd).toBeLessThan(hot.value.estimatedMonthlyCostUsd);
+    expect(cold.value.estimatedP95LatencyMs).toBeGreaterThan(hot.value.estimatedP95LatencyMs + 200);
+  });
 });

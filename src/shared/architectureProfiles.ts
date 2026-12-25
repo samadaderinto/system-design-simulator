@@ -425,6 +425,40 @@ export const TOOL_PROFILES: readonly ToolProfile[] = [
     costPerReplicaUsd: 40,
     note: 'Auto-TLS modern reverse proxy with simple routing rules.',
   },
+  // Object Storage Hot / Warm / Cold Tiers
+  {
+    id: 's3_standard_hot',
+    name: 'S3 Standard (Hot)',
+    kinds: ['object_storage'],
+    rpsPerReplica: 25000,
+    latencyMs: 25,
+    storageGbPerReplica: 1000000,
+    availabilityPct: 99.99,
+    costPerReplicaUsd: 110,
+    note: 'Frequent access, low ms latency, highest storage $/GB.',
+  },
+  {
+    id: 's3_ia_warm',
+    name: 'S3 IA (Warm)',
+    kinds: ['object_storage'],
+    rpsPerReplica: 15000,
+    latencyMs: 65,
+    storageGbPerReplica: 1000000,
+    availabilityPct: 99.9,
+    costPerReplicaUsd: 60,
+    note: 'Infrequent access tier (~45% cheaper); small retrieval fee & latency.',
+  },
+  {
+    id: 's3_glacier_cold',
+    name: 'S3 Glacier (Cold)',
+    kinds: ['object_storage'],
+    rpsPerReplica: 5000,
+    latencyMs: 300,
+    storageGbPerReplica: 5000000,
+    availabilityPct: 99.99,
+    costPerReplicaUsd: 20,
+    note: 'Deep archive for compliance, backups, and rarely read media (~85% cheaper).',
+  },
 ];
 
 export function getToolsForKind(kind: ComponentKind): readonly ToolProfile[] {

@@ -864,9 +864,21 @@ export function WhiteboardCanvas({
                   </div>
                   {(node.config.toolId ||
                     node.config.runtime ||
+                    (node.config.storageTier && node.config.storageTier !== 'hot') ||
                     (node.kind === 'load_balancer' && node.config.loadBalancingAlgorithm) ||
                     (node.config.patterns && node.config.patterns.length > 0)) && (
                     <div className="mt-1 flex flex-wrap gap-1">
+                      {node.config.storageTier && node.config.storageTier !== 'hot' && (
+                        <span
+                          className={`rounded px-1 py-0.5 text-[9px] font-bold uppercase ${
+                            node.config.storageTier === 'cold'
+                              ? 'bg-sky-100 text-sky-800 dark:bg-sky-950/80 dark:text-sky-300'
+                              : 'bg-amber-100 text-amber-800 dark:bg-amber-950/80 dark:text-amber-300'
+                          }`}
+                        >
+                          {node.config.storageTier}
+                        </span>
+                      )}
                       {node.config.toolId && getToolProfileById(node.config.toolId) && (
                         <span className="rounded bg-slate-100 px-1 py-0.5 text-[9px] font-medium text-slate-700 dark:bg-slate-800 dark:text-slate-300">
                           {getToolProfileById(node.config.toolId)?.name}

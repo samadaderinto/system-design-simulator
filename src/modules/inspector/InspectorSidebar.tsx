@@ -45,6 +45,7 @@ import type {
   ServiceRuntime,
   ShardingStrategy,
   SimulationReport,
+  StorageTier,
   SystemRequirements,
 } from '../../shared/types';
 
@@ -461,6 +462,28 @@ export function InspectorSidebar({
                         }
                         className={inputClass}
                       />
+                    </div>
+                    <div>
+                      <label
+                        htmlFor="inspector-storage-tier"
+                        className="mb-1 block text-xs font-medium text-slate-700 dark:text-slate-300"
+                      >
+                        Storage Tier (Hot / Warm / Cold)
+                      </label>
+                      <select
+                        id="inspector-storage-tier"
+                        value={selectedNode.config.storageTier ?? 'hot'}
+                        onChange={(e) =>
+                          onUpdateNodeConfig(selectedNode.id, {
+                            storageTier: e.target.value as StorageTier,
+                          })
+                        }
+                        className={inputClass}
+                      >
+                        <option value="hot">Hot — Low latency, highest cost (1.0x $)</option>
+                        <option value="warm">Warm — +25ms, infrequent access (0.55x $)</option>
+                        <option value="cold">Cold — +250ms, archive/Glacier (0.15x $)</option>
+                      </select>
                     </div>
                     {selectedNode.kind !== 'object_storage' && (
                       <>

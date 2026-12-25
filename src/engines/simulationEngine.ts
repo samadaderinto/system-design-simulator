@@ -438,11 +438,31 @@ export function runSimulation(
       node.kind === 'client'
         ? 0
         : Math.min(999, ((incomingRps * skewFactor) / Math.max(1, capacityRps)) * 100);
-    const baseLatencyWithOverhead = node.config.latencyMs + computePatternAndAlgoLatencyMs(node);
+    const storageTier = node.config.storageTier ?? 'hot';
+    const tierLatencyMs =
+      COMPONENT_SPECS[node.kind].canStoreData
+        ? storageTier === 'cold'
+          ? 250
+          : storageTier === 'warm'
+            ? 25
+            : 0
+        : 0;
+    const tierCostMultiplier =
+      COMPONENT_SPECS[node.kind].canStoreData
+        ? storageTier === 'cold'
+          ? 0.15
+          : storageTier === 'warm'
+            ? 0.55
+            : 1
+        : 1;
+    const baseLatencyWithOverhead =
+      node.config.latencyMs + computePatternAndAlgoLatencyMs(node) + tierLatencyMs;
     const estimatedLatencyMs = computeQueueingLatencyMs(baseLatencyWithOverhead, utilizationPct);
     const storageCapacityGb = computeNodeStorageCapacityGb(node);
     const availabilityPct = computeEffectiveAvailabilityPct(node);
-    const monthlyCostUsd = node.config.replicas * node.config.costPerReplicaUsd;
+    const monthlyCostUsd = Math.round(
+      node.config.replicas * node.config.costPerReplicaUsd * tierCostMultiplier,
+    );
 
     totalStorageCapacityGb += storageCapacityGb;
     estimatedMonthlyCostUsd += monthlyCostUsd;

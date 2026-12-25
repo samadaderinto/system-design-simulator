@@ -126,6 +126,8 @@ export interface ClusterZone {
   readonly height: number;
 }
 
+export type StorageTier = 'hot' | 'warm' | 'cold';
+
 export interface NodeConfig {
   readonly replicas: number;
   readonly rpsPerReplica: number;
@@ -148,6 +150,7 @@ export interface NodeConfig {
   readonly backpressure?: BackpressureStrategy;
   readonly replicationMode?: ReplicationMode;
   readonly storageEngine?: StorageEngine;
+  readonly storageTier?: StorageTier;
   readonly lockingStrategy?: LockingStrategy;
   readonly consistencyMode?: ConsistencyMode;
   readonly authMode?: AuthMode;
