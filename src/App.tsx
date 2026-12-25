@@ -42,6 +42,7 @@ import {
 } from './services/storage';
 import { CLUSTER_KIND_LABELS } from './shared/architectureProfiles';
 import { createNode } from './shared/catalog';
+import { evaluateConnection } from './shared/connectionRules';
 import { createEmptyDiagram } from './shared/presets';
 import type { AppError } from './shared/result';
 import {
@@ -399,8 +400,15 @@ export function App() {
         (e) => e.sourceId === connectSourceId && e.targetId === targetId,
       );
       if (!exists) {
+        const sourceNode = diagram.nodes.find((n) => n.id === connectSourceId);
         const targetNode = diagram.nodes.find((n) => n.id === targetId);
-        const protocol = targetNode?.kind === 'message_queue' ? 'Async Queue' : 'HTTPS';
+        const verdict =
+          sourceNode && targetNode
+            ? evaluateConnection(sourceNode.kind, targetNode.kind)
+            : null;
+        const protocol =
+          verdict?.defaultProtocol ??
+          (targetNode?.kind === 'message_queue' ? 'Async Queue' : 'HTTPS');
         const newEdge: ConnectionEdge = {
           id: makeId('edge'),
           sourceId: connectSourceId,
@@ -411,6 +419,15 @@ export function App() {
         commitDiagram((prev) => ({ ...prev, edges: [...prev.edges, newEdge] }));
         setSelectedEdgeId(newEdge.id);
         setSelectedNodeId(null);
+
+        if (verdict && verdict.level !== 'valid') {
+          setBannerError({
+            code: 'VALIDATION_ERROR',
+            message: `${sourceNode?.label ?? 'Source'} → ${targetNode?.label ?? 'Target'}: ${verdict.reason ?? ''} ${verdict.suggestion ?? ''}`.trim(),
+          });
+        } else {
+          setBannerError(null);
+        }
       }
       setConnectSourceId(null);
     },

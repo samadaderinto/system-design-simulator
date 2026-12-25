@@ -4,6 +4,7 @@ import {
   SHARDING_STRATEGIES,
 } from '../shared/architectureProfiles';
 import { COMPONENT_SPECS } from '../shared/catalog';
+import { validateGraphConnectionRules } from '../shared/connectionRules';
 import { err, makeError, ok, type AppError, type Result } from '../shared/result';
 import type {
   ArchitectureNode,
@@ -628,8 +629,11 @@ export function runSimulation(
     affectedNodeIds: singlePointOfFailureIds,
   });
 
-  // 5. Topology rules
+  // 5. Topology & Real-World Connection Rules
   const topologyIssues: string[] = [];
+  const ruleIssues = validateGraphConnectionRules(nodes, edges);
+  const hasRuleFailure = ruleIssues.some((issue) => issue.severity === 'fail');
+
   if (hasDisconnected) {
     topologyIssues.push('One or more components are disconnected from the traffic flow.');
   }
@@ -639,28 +643,39 @@ export function runSimulation(
   if (req.requireCdnForRead && !hasCdn) {
     topologyIssues.push('CDN edge caching is required, but no CDN node is reachable.');
   }
+  for (const issue of ruleIssues) {
+    topologyIssues.push(issue.message);
+  }
 
   checks.push({
     id: 'check-topology',
     category: 'topology',
     title: 'Architecture Topology',
     status:
-      (req.requireAsyncWrite && !hasQueue) || (req.requireCdnForRead && !hasCdn)
+      (req.requireAsyncWrite && !hasQueue) || (req.requireCdnForRead && !hasCdn) || hasRuleFailure
         ? 'fail'
-        : hasDisconnected
+        : hasDisconnected || ruleIssues.length > 0
           ? 'warn'
           : 'pass',
     targetLabel: 'Connected & policy-compliant',
-    actualLabel: topologyIssues.length === 0 ? 'Valid graph' : `${topologyIssues.length} issue${topologyIssues.length === 1 ? '' : 's'}`,
+    actualLabel:
+      topologyIssues.length === 0
+        ? 'Valid graph'
+        : `${topologyIssues.length} issue${topologyIssues.length === 1 ? '' : 's'}`,
     detail:
       topologyIssues.length === 0
-        ? 'Every component participates in the flow and satisfies required patterns.'
+        ? 'Every component participates in the flow and follows realistic wiring rules.'
         : topologyIssues.join(' '),
     recommendation:
       topologyIssues.length === 0
         ? 'Graph structure looks clean.'
-        : 'Connect orphaned components and add required CDN/Queue layers.',
-    affectedNodeIds: nodes.filter((n) => !reachableIds.has(n.id)).map((n) => n.id),
+        : 'Fix unrealistic direct links (e.g. Client/LB → DB), wire discovery/coordination nodes to real targets, and add required CDN/Queue layers.',
+    affectedNodeIds: Array.from(
+      new Set([
+        ...nodes.filter((n) => !reachableIds.has(n.id)).map((n) => n.id),
+        ...ruleIssues.flatMap((i) => i.nodeIds),
+      ]),
+    ),
   });
 
   // 6. Bandwidth estimate
