@@ -1,19 +1,28 @@
-import { Plus, Sparkles, X } from 'lucide-react';
+import { Boxes, Plus, Sparkles, X } from 'lucide-react';
 import { ComponentIcon, COMPONENT_STYLES } from '../../components/ComponentIcon';
+import { CLUSTER_KIND_LABELS } from '../../shared/architectureProfiles';
 import {
   COMPONENT_CATEGORY_LABELS,
   COMPONENT_LIST,
 } from '../../shared/catalog';
 import { CHALLENGE_PRESETS } from '../../shared/presets';
-import type { ChallengePreset, ComponentCategory, ComponentKind } from '../../shared/types';
+import type {
+  ChallengePreset,
+  ClusterKind,
+  ComponentCategory,
+  ComponentKind,
+} from '../../shared/types';
 
 interface PaletteSidebarProps {
   readonly isOpen: boolean;
   readonly activeChallengeId: string | null;
   readonly onClose: () => void;
   readonly onAddComponent: (kind: ComponentKind) => void;
+  readonly onAddCluster: (kind: ClusterKind) => void;
   readonly onLoadPreset: (preset: ChallengePreset, includeStarterNodes: boolean) => void;
 }
+
+const CLUSTER_KINDS: readonly ClusterKind[] = ['region', 'vpc', 'az', 'k8s_cluster'];
 
 const CATEGORY_ORDER: readonly ComponentCategory[] = [
   'entry',
@@ -28,6 +37,7 @@ export function PaletteSidebar({
   activeChallengeId,
   onClose,
   onAddComponent,
+  onAddCluster,
   onLoadPreset,
 }: PaletteSidebarProps) {
   if (!isOpen) {
@@ -98,6 +108,28 @@ export function PaletteSidebar({
               </section>
             );
           })}
+        </div>
+
+        <div className="mt-6 border-t border-slate-200 pt-4 dark:border-slate-800">
+          <div className="mb-2 flex items-center gap-1.5 px-1">
+            <Boxes className="h-3.5 w-3.5 text-sky-600 dark:text-sky-400" />
+            <h3 className="text-[11px] font-semibold tracking-wider text-slate-500 uppercase dark:text-slate-400">
+              Clusters &amp; Zones
+            </h3>
+          </div>
+          <div className="grid grid-cols-2 gap-1.5">
+            {CLUSTER_KINDS.map((kind) => (
+              <button
+                key={kind}
+                type="button"
+                onClick={() => onAddCluster(kind)}
+                className="flex items-center justify-center gap-1 rounded-lg border border-dashed border-slate-300 bg-slate-50 px-2 py-1.5 text-[11px] font-medium text-slate-700 transition hover:border-sky-400 hover:bg-sky-50 hover:text-sky-700 dark:border-slate-700 dark:bg-slate-800/50 dark:text-slate-200 dark:hover:border-sky-500 dark:hover:bg-sky-950/50 dark:hover:text-sky-300"
+              >
+                <Plus className="h-3 w-3 shrink-0" />
+                <span className="truncate">{CLUSTER_KIND_LABELS[kind]}</span>
+              </button>
+            ))}
+          </div>
         </div>
 
         <div className="mt-6 border-t border-slate-200 pt-4 dark:border-slate-800">

@@ -15,14 +15,26 @@ import {
   formatStorageGb,
   formatUsd,
 } from '../../engines/format';
+import {
+  DISTRIBUTED_PATTERNS,
+  getToolProfileById,
+  getToolsForKind,
+  LOAD_BALANCING_ALGORITHMS,
+  SERVICE_RUNTIMES,
+  SHARDING_STRATEGIES,
+} from '../../shared/architectureProfiles';
 import { COMPONENT_SPECS } from '../../shared/catalog';
 import type { WorkspaceTab } from '../../shared/stateMachines';
 import type {
   ArchitectureNode,
   CheckStatus,
   ConnectionEdge,
+  DistributedPattern,
   EdgeProtocol,
+  LoadBalancingAlgorithm,
   NodeConfig,
+  ServiceRuntime,
+  ShardingStrategy,
   SimulationReport,
   SystemRequirements,
 } from '../../shared/types';
@@ -188,6 +200,133 @@ export function InspectorSidebar({
                   />
                 </div>
 
+                {/* Technology / Tool Selection */}
+                {getToolsForKind(selectedNode.kind).length > 0 && (
+                  <div>
+                    <label
+                      htmlFor="inspector-tool-select"
+                      className="mb-1 block text-xs font-medium text-slate-700 dark:text-slate-300"
+                    >
+                      Technology / Tool
+                    </label>
+                    <select
+                      id="inspector-tool-select"
+                      value={selectedNode.config.toolId ?? ''}
+                      onChange={(e) => {
+                        const tool = getToolProfileById(e.target.value);
+                        if (!tool) {
+                          return;
+                        }
+                        const patch: Partial<NodeConfig> = {
+                          toolId: tool.id,
+                          rpsPerReplica: tool.rpsPerReplica,
+                          latencyMs: tool.latencyMs,
+                          costPerReplicaUsd: tool.costPerReplicaUsd,
+                          ...(tool.storageGbPerReplica !== undefined
+                            ? { storageGbPerReplica: tool.storageGbPerReplica }
+                            : {}),
+                          ...(tool.cacheHitRate !== undefined
+                            ? { cacheHitRate: tool.cacheHitRate }
+                            : {}),
+                          ...(tool.availabilityPct !== undefined
+                            ? { availabilityPct: tool.availabilityPct }
+                            : {}),
+                        };
+                        onUpdateNodeConfig(selectedNode.id, patch);
+                      }}
+                      className={inputClass}
+                    >
+                      <option value="">Generic / Custom</option>
+                      {getToolsForKind(selectedNode.kind).map((tool) => (
+                        <option key={tool.id} value={tool.id}>
+                          {tool.name}
+                        </option>
+                      ))}
+                    </select>
+                    {(() => {
+                      const activeTool = getToolProfileById(selectedNode.config.toolId);
+                      return activeTool ? (
+                        <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
+                          {activeTool.note}
+                        </p>
+                      ) : null;
+                    })()}
+                  </div>
+                )}
+
+                {/* Language / Runtime Profile for Services & Workers */}
+                {(selectedNode.kind === 'service' || selectedNode.kind === 'worker') && (
+                  <div>
+                    <label
+                      htmlFor="inspector-runtime-select"
+                      className="mb-1 block text-xs font-medium text-slate-700 dark:text-slate-300"
+                    >
+                      Language / Runtime
+                    </label>
+                    <select
+                      id="inspector-runtime-select"
+                      value={selectedNode.config.runtime ?? 'go'}
+                      onChange={(e) => {
+                        const runtime = e.target.value as ServiceRuntime;
+                        const spec = SERVICE_RUNTIMES[runtime];
+                        onUpdateNodeConfig(selectedNode.id, {
+                          runtime,
+                          rpsPerReplica: spec.rpsPerReplica,
+                          latencyMs: spec.latencyMs,
+                          costPerReplicaUsd: spec.costPerReplicaUsd,
+                        });
+                      }}
+                      className={inputClass}
+                    >
+                      {(Object.keys(SERVICE_RUNTIMES) as ServiceRuntime[]).map((rt) => (
+                        <option key={rt} value={rt}>
+                          {SERVICE_RUNTIMES[rt].label}
+                        </option>
+                      ))}
+                    </select>
+                    <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
+                      {SERVICE_RUNTIMES[selectedNode.config.runtime ?? 'go'].note}
+                    </p>
+                  </div>
+                )}
+
+                {/* Load Balancing Algorithm */}
+                {selectedNode.kind === 'load_balancer' && (
+                  <div>
+                    <label
+                      htmlFor="inspector-lb-select"
+                      className="mb-1 block text-xs font-medium text-slate-700 dark:text-slate-300"
+                    >
+                      Load Balancing Algorithm
+                    </label>
+                    <select
+                      id="inspector-lb-select"
+                      value={selectedNode.config.loadBalancingAlgorithm ?? 'round_robin'}
+                      onChange={(e) =>
+                        onUpdateNodeConfig(selectedNode.id, {
+                          loadBalancingAlgorithm: e.target.value as LoadBalancingAlgorithm,
+                        })
+                      }
+                      className={inputClass}
+                    >
+                      {(Object.keys(LOAD_BALANCING_ALGORITHMS) as LoadBalancingAlgorithm[]).map(
+                        (algo) => (
+                          <option key={algo} value={algo}>
+                            {LOAD_BALANCING_ALGORITHMS[algo].label}
+                          </option>
+                        ),
+                      )}
+                    </select>
+                    <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
+                      {
+                        LOAD_BALANCING_ALGORITHMS[
+                          selectedNode.config.loadBalancingAlgorithm ?? 'round_robin'
+                        ].description
+                      }
+                    </p>
+                  </div>
+                )}
+
                 <div className="grid grid-cols-2 gap-3">
                   <div>
                     <label className="mb-1 block text-xs font-medium text-slate-700 dark:text-slate-300">
@@ -303,18 +442,124 @@ export function InspectorSidebar({
                       />
                     </div>
                     {selectedNode.kind !== 'object_storage' && (
-                      <label className="flex items-center gap-2 text-xs text-slate-700 dark:text-slate-300">
-                        <input
-                          type="checkbox"
-                          checked={selectedNode.config.sharded}
-                          onChange={(e) =>
-                            onUpdateNodeConfig(selectedNode.id, { sharded: e.target.checked })
-                          }
-                          className="rounded border-slate-300 accent-indigo-600"
-                        />
-                        Sharded across replicas (multiplies storage)
-                      </label>
+                      <>
+                        <label className="flex items-center gap-2 text-xs text-slate-700 dark:text-slate-300">
+                          <input
+                            type="checkbox"
+                            checked={selectedNode.config.sharded}
+                            onChange={(e) =>
+                              onUpdateNodeConfig(selectedNode.id, {
+                                sharded: e.target.checked,
+                                shardingStrategy: e.target.checked
+                                  ? selectedNode.config.shardingStrategy &&
+                                    selectedNode.config.shardingStrategy !== 'none'
+                                    ? selectedNode.config.shardingStrategy
+                                    : 'hash'
+                                  : 'none',
+                              })
+                            }
+                            className="rounded border-slate-300 accent-indigo-600"
+                          />
+                          Sharded across partitions (multiplies storage)
+                        </label>
+                        <div>
+                          <label
+                            htmlFor="inspector-shard-strategy"
+                            className="mb-1 block text-xs font-medium text-slate-700 dark:text-slate-300"
+                          >
+                            Sharding Strategy
+                          </label>
+                          <select
+                            id="inspector-shard-strategy"
+                            value={selectedNode.config.shardingStrategy ?? 'none'}
+                            onChange={(e) => {
+                              const strategy = e.target.value as ShardingStrategy;
+                              onUpdateNodeConfig(selectedNode.id, {
+                                shardingStrategy: strategy,
+                                sharded: strategy !== 'none',
+                              });
+                            }}
+                            className={inputClass}
+                          >
+                            {(Object.keys(SHARDING_STRATEGIES) as ShardingStrategy[]).map(
+                              (strategy) => (
+                                <option key={strategy} value={strategy}>
+                                  {SHARDING_STRATEGIES[strategy].label}
+                                </option>
+                              ),
+                            )}
+                          </select>
+                          <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
+                            {
+                              SHARDING_STRATEGIES[
+                                selectedNode.config.shardingStrategy ?? 'none'
+                              ].description
+                            }
+                          </p>
+                        </div>
+                        {(selectedNode.config.sharded ||
+                          (selectedNode.config.shardingStrategy !== undefined &&
+                            selectedNode.config.shardingStrategy !== 'none')) && (
+                          <div>
+                            <label
+                              htmlFor="inspector-shard-count"
+                              className="mb-1 block text-xs font-medium text-slate-700 dark:text-slate-300"
+                            >
+                              Shard Count
+                            </label>
+                            <input
+                              id="inspector-shard-count"
+                              type="number"
+                              min={1}
+                              max={256}
+                              value={selectedNode.config.shardCount ?? selectedNode.config.replicas}
+                              onChange={(e) =>
+                                onUpdateNodeConfig(selectedNode.id, {
+                                  shardCount: Math.max(1, Number(e.target.value) || 1),
+                                })
+                              }
+                              className={inputClass}
+                            />
+                          </div>
+                        )}
+                      </>
                     )}
+                  </div>
+                )}
+
+                {/* Distributed Systems Algorithms & Patterns */}
+                {selectedNode.kind !== 'client' && (
+                  <div className="space-y-2 rounded-lg border border-slate-200 bg-slate-50 p-3 dark:border-slate-700 dark:bg-slate-800/40">
+                    <p className="text-[11px] font-semibold tracking-wider text-slate-500 uppercase dark:text-slate-400">
+                      Distributed Patterns
+                    </p>
+                    <div className="flex flex-wrap gap-1.5">
+                      {DISTRIBUTED_PATTERNS.map((pattern) => {
+                        const activePatterns = selectedNode.config.patterns ?? [];
+                        const isEnabled = activePatterns.includes(pattern.id);
+                        return (
+                          <button
+                            key={pattern.id}
+                            type="button"
+                            title={pattern.description}
+                            aria-pressed={isEnabled}
+                            onClick={() => {
+                              const nextPatterns: DistributedPattern[] = isEnabled
+                                ? activePatterns.filter((p) => p !== pattern.id)
+                                : [...activePatterns, pattern.id];
+                              onUpdateNodeConfig(selectedNode.id, { patterns: nextPatterns });
+                            }}
+                            className={`rounded-full border px-2 py-0.5 text-[10px] font-medium transition ${
+                              isEnabled
+                                ? 'border-indigo-500 bg-indigo-100 text-indigo-800 dark:border-indigo-400 dark:bg-indigo-950/80 dark:text-indigo-200'
+                                : 'border-slate-300 bg-white text-slate-600 hover:border-slate-400 dark:border-slate-600 dark:bg-slate-900 dark:text-slate-300 dark:hover:border-slate-500'
+                            }`}
+                          >
+                            {pattern.shortLabel}
+                          </button>
+                        );
+                      })}
+                    </div>
                   </div>
                 )}
 

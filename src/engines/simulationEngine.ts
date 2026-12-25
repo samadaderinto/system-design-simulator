@@ -1,8 +1,14 @@
+import {
+  LOAD_BALANCING_ALGORITHMS,
+  PATTERN_BY_ID,
+  SHARDING_STRATEGIES,
+} from '../shared/architectureProfiles';
 import { COMPONENT_SPECS } from '../shared/catalog';
 import { err, makeError, ok, type AppError, type Result } from '../shared/result';
 import type {
   ArchitectureNode,
   CheckStatus,
+  ClusterZone,
   ConnectionEdge,
   DiagramState,
   NodeSimulationMetric,
@@ -60,13 +66,18 @@ function validateInputs(
 }
 
 function computeEffectiveAvailabilityPct(node: ArchitectureNode): number {
+  const patterns = node.config.patterns ?? [];
+  let patternBoost = 0;
+  for (const patternId of patterns) {
+    patternBoost += PATTERN_BY_ID[patternId].availabilityBoostPct;
+  }
   const single = Math.min(Math.max(node.config.availabilityPct, 50), 99.999) / 100;
   if (node.kind === 'client' || node.kind === 'object_storage') {
-    return node.config.availabilityPct;
+    return Math.min(99.999, node.config.availabilityPct + patternBoost);
   }
   const copies = Math.max(1, Math.min(node.config.replicas, 3));
   const failureProb = Math.pow(1 - single, copies);
-  return Math.min(99.999, (1 - failureProb) * 100);
+  return Math.min(99.999, (1 - failureProb) * 100 + patternBoost);
 }
 
 function computeNodeStorageCapacityGb(node: ArchitectureNode): number {
@@ -77,10 +88,67 @@ function computeNodeStorageCapacityGb(node: ArchitectureNode): number {
   if (node.kind === 'object_storage') {
     return node.config.storageGbPerReplica;
   }
-  if (node.config.sharded) {
-    return node.config.storageGbPerReplica * Math.max(1, node.config.replicas);
+  const shardStrategy = node.config.shardingStrategy;
+  const isSharded = node.config.sharded || (shardStrategy !== undefined && shardStrategy !== 'none');
+  if (isSharded) {
+    const shards = Math.max(1, node.config.shardCount ?? node.config.replicas);
+    return node.config.storageGbPerReplica * shards;
   }
   return node.config.storageGbPerReplica;
+}
+
+function computeSkewFactor(node: ArchitectureNode): number {
+  let skew = 1;
+  const strategy = node.config.shardingStrategy;
+  if (strategy && strategy !== 'none') {
+    skew = Math.max(skew, SHARDING_STRATEGIES[strategy].skewFactor);
+  }
+  const lbAlgo = node.config.loadBalancingAlgorithm;
+  if (node.kind === 'load_balancer' && lbAlgo) {
+    skew = Math.max(skew, LOAD_BALANCING_ALGORITHMS[lbAlgo].skewFactor);
+  }
+  return skew;
+}
+
+function computePatternAndAlgoLatencyMs(node: ArchitectureNode): number {
+  let overhead = 0;
+  const strategy = node.config.shardingStrategy;
+  if (strategy && strategy !== 'none') {
+    overhead += SHARDING_STRATEGIES[strategy].latencyOverheadMs;
+  }
+  const lbAlgo = node.config.loadBalancingAlgorithm;
+  if (node.kind === 'load_balancer' && lbAlgo) {
+    overhead += LOAD_BALANCING_ALGORITHMS[lbAlgo].latencyDeltaMs;
+  }
+  const patterns = node.config.patterns ?? [];
+  for (const patternId of patterns) {
+    overhead += PATTERN_BY_ID[patternId].latencyDeltaMs;
+  }
+  return overhead;
+}
+
+function findClusterForNode(
+  node: ArchitectureNode,
+  clusters: readonly ClusterZone[],
+): ClusterZone | undefined {
+  const cx = node.x + 88;
+  const cy = node.y + 44;
+  return clusters.find(
+    (c) => cx >= c.x && cx <= c.x + c.width && cy >= c.y && cy <= c.y + c.height,
+  );
+}
+
+function computeCrossZoneLatencyMs(
+  sourceCluster: ClusterZone | undefined,
+  targetCluster: ClusterZone | undefined,
+): number {
+  if (!sourceCluster || !targetCluster || sourceCluster.id === targetCluster.id) {
+    return 0;
+  }
+  if (sourceCluster.kind === 'region' || targetCluster.kind === 'region') {
+    return 35;
+  }
+  return 3;
 }
 
 function computeQueueingLatencyMs(baseLatencyMs: number, utilizationPct: number): number {
@@ -244,12 +312,18 @@ function findCriticalPath(
   edges: readonly ConnectionEdge[],
   metricMap: ReadonlyMap<string, NodeSimulationMetric>,
   reachableIds: ReadonlySet<string>,
+  clusters: readonly ClusterZone[],
 ): { readonly latencyMs: number; readonly pathIds: readonly string[] } {
   const outgoing = new Map<string, string[]>();
   const nodeMap = new Map<string, ArchitectureNode>();
+  const clusterByNode = new Map<string, ClusterZone>();
   for (const node of nodes) {
     nodeMap.set(node.id, node);
     outgoing.set(node.id, []);
+    const c = findClusterForNode(node, clusters);
+    if (c) {
+      clusterByNode.set(node.id, c);
+    }
   }
   for (const edge of edges) {
     if (edge.protocol === 'Async Queue') {
@@ -295,7 +369,11 @@ function findCriticalPath(
 
     visited.add(currentId);
     for (const neighborId of neighbors) {
-      dfs(neighborId, nextLatency, nextPath, visited);
+      const hopOverhead = computeCrossZoneLatencyMs(
+        clusterByNode.get(currentId),
+        clusterByNode.get(neighborId),
+      );
+      dfs(neighborId, nextLatency + hopOverhead, nextPath, visited);
     }
     visited.delete(currentId);
   };
@@ -333,6 +411,7 @@ export function runSimulation(
   const peakTotalRps = peakReadRps + peakWriteRps;
 
   const { loads, reachableIds } = propagateTraffic(nodes, edges, peakReadRps, peakWriteRps);
+  const clusters = diagram.clusters ?? [];
 
   const nodeMetrics: NodeSimulationMetric[] = [];
   const metricMap = new Map<string, NodeSimulationMetric>();
@@ -342,15 +421,24 @@ export function runSimulation(
   let estimatedMonthlyCostUsd = 0;
 
   for (const node of nodes) {
-    const load = loads.get(node.id) ?? { readRps: 0, writeRps: 0 };
+    const rawLoad = loads.get(node.id) ?? { readRps: 0, writeRps: 0 };
+    const hasBloom = (node.config.patterns ?? []).includes('bloom_filter');
+    const effectiveRead = hasBloom && COMPONENT_SPECS[node.kind].canStoreData
+      ? rawLoad.readRps * 0.85
+      : rawLoad.readRps;
+    const load: TrafficLoad = { readRps: effectiveRead, writeRps: rawLoad.writeRps };
     const incomingRps = load.readRps + load.writeRps;
+    const skewFactor = computeSkewFactor(node);
     const capacityRps =
       node.kind === 'client'
         ? Math.max(peakTotalRps, node.config.rpsPerReplica)
         : node.config.replicas * node.config.rpsPerReplica;
     const utilizationPct =
-      node.kind === 'client' ? 0 : Math.min(999, (incomingRps / Math.max(1, capacityRps)) * 100);
-    const estimatedLatencyMs = computeQueueingLatencyMs(node.config.latencyMs, utilizationPct);
+      node.kind === 'client'
+        ? 0
+        : Math.min(999, ((incomingRps * skewFactor) / Math.max(1, capacityRps)) * 100);
+    const baseLatencyWithOverhead = node.config.latencyMs + computePatternAndAlgoLatencyMs(node);
+    const estimatedLatencyMs = computeQueueingLatencyMs(baseLatencyWithOverhead, utilizationPct);
     const storageCapacityGb = computeNodeStorageCapacityGb(node);
     const availabilityPct = computeEffectiveAvailabilityPct(node);
     const monthlyCostUsd = node.config.replicas * node.config.costPerReplicaUsd;
@@ -369,10 +457,14 @@ export function runSimulation(
 
     if (utilizationPct > 95) {
       status = 'fail';
-      bottleneckReason = `Overloaded at ${formatPct(utilizationPct, 0)} capacity (${formatRps(incomingRps)} vs ${formatRps(capacityRps)}).`;
+      const skewNote =
+        skewFactor >= 1.3 ? ` (skew ${skewFactor.toFixed(2)}x from sharding/LB strategy)` : '';
+      bottleneckReason = `Overloaded at ${formatPct(utilizationPct, 0)} capacity${skewNote} (${formatRps(incomingRps)} vs ${formatRps(capacityRps)}).`;
     } else if (utilizationPct > 75) {
       status = 'warn';
-      bottleneckReason = `High utilization (${formatPct(utilizationPct, 0)}); latency may spike under bursts.`;
+      const skewNote =
+        skewFactor >= 1.3 ? ` (includes ${skewFactor.toFixed(2)}x skew)` : '';
+      bottleneckReason = `High utilization (${formatPct(utilizationPct, 0)})${skewNote}; latency may spike under bursts.`;
     } else if (node.kind !== 'client' && !reachableIds.has(node.id)) {
       status = 'warn';
       bottleneckReason = 'Not connected to traffic flow.';
@@ -398,7 +490,7 @@ export function runSimulation(
     metricMap.set(node.id, metric);
   }
 
-  const critical = findCriticalPath(nodes, edges, metricMap, reachableIds);
+  const critical = findCriticalPath(nodes, edges, metricMap, reachableIds, clusters);
   const estimatedP95LatencyMs = Math.round(critical.latencyMs * 1.15);
 
   let availabilityFactor = 1;

@@ -22,6 +22,7 @@ export function createEmptyDiagram(): DiagramState {
     nodes: [],
     edges: [],
     notes: [],
+    clusters: [],
     requirements: DEFAULT_REQUIREMENTS,
   };
 }

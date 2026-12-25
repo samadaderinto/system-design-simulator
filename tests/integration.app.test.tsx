@@ -98,4 +98,33 @@ describe('System Design Simulator integration', () => {
 
     expect(screen.queryByTestId('canvas-edge-e-1')).not.toBeInTheDocument();
   });
+
+  it('adds clusters, switches tool/runtime/LB algorithms, and toggles distributed patterns', () => {
+    render(<App />);
+    // Add a cluster zone
+    fireEvent.click(screen.getByRole('button', { name: 'Region' }));
+    expect(screen.getByTestId(/^canvas-cluster-/)).toBeInTheDocument();
+
+    // Add a Load Balancer and change its algorithm
+    fireEvent.click(screen.getByRole('button', { name: /Load Balancer/i }));
+    const lbSelect = screen.getByLabelText('Load Balancing Algorithm');
+    fireEvent.change(lbSelect, { target: { value: 'least_connections' } });
+    expect(screen.getByText('Least Conn')).toBeInTheDocument();
+
+    // Add a Message Queue and swap tool from Kafka to RabbitMQ
+    fireEvent.click(screen.getByRole('button', { name: /Message Queue/i }));
+    const toolSelect = screen.getByLabelText('Technology / Tool');
+    fireEvent.change(toolSelect, { target: { value: 'rabbitmq' } });
+    expect(screen.getByText('RabbitMQ', { selector: 'span' })).toBeInTheDocument();
+
+    // Add an App Service, swap runtime to Rust, and toggle a pattern
+    fireEvent.click(screen.getByRole('button', { name: /App Service/i }));
+    const runtimeSelect = screen.getByLabelText('Language / Runtime');
+    fireEvent.change(runtimeSelect, { target: { value: 'rust' } });
+    expect(screen.getByText('Rust', { selector: 'span' })).toBeInTheDocument();
+
+    const patternBtn = screen.getByRole('button', { name: 'CB+Retry' });
+    fireEvent.click(patternBtn);
+    expect(patternBtn).toHaveAttribute('aria-pressed', 'true');
+  });
 });

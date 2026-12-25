@@ -33,6 +33,7 @@ import {
   saveDiagramToStorage,
   saveThemeToStorage,
 } from './services/storage';
+import { CLUSTER_KIND_LABELS } from './shared/architectureProfiles';
 import { createNode } from './shared/catalog';
 import { createEmptyDiagram } from './shared/presets';
 import type { AppError } from './shared/result';
@@ -46,6 +47,8 @@ import {
 } from './shared/stateMachines';
 import type {
   ChallengePreset,
+  ClusterKind,
+  ClusterZone,
   ComponentKind,
   ConnectionEdge,
   DiagramState,
@@ -438,6 +441,85 @@ export function App() {
     [commitDiagram],
   );
 
+  const handleAddCluster = useCallback(
+    (kind: ClusterKind): void => {
+      const id = makeId('cluster');
+      const existing = diagram.clusters ?? [];
+      const offset = (existing.length % 5) * 40;
+      const newCluster: ClusterZone = {
+        id,
+        name: `${CLUSTER_KIND_LABELS[kind]} ${existing.length + 1}`,
+        kind,
+        x: Math.round((-pan.x + 80 + offset) / zoom),
+        y: Math.round((-pan.y + 80 + offset) / zoom),
+        width: kind === 'region' ? 680 : kind === 'vpc' ? 540 : 380,
+        height: kind === 'region' ? 400 : kind === 'vpc' ? 320 : 250,
+      };
+      commitDiagram((prev) => ({
+        ...prev,
+        clusters: [...(prev.clusters ?? []), newCluster],
+      }));
+      if (window.innerWidth < 768) {
+        setPaletteOpen(false);
+      }
+    },
+    [commitDiagram, diagram.clusters, pan.x, pan.y, zoom],
+  );
+
+  const handleMoveCluster = useCallback(
+    (clusterId: string, x: number, y: number, commitHistory: boolean): void => {
+      if (!commitHistory) {
+        setDiagram((prev) => {
+          if (!moveStartSnapshotRef.current) {
+            moveStartSnapshotRef.current = prev;
+          }
+          return {
+            ...prev,
+            clusters: (prev.clusters ?? []).map((c) =>
+              c.id === clusterId ? { ...c, x, y } : c,
+            ),
+          };
+        });
+        return;
+      }
+      const snapshot = moveStartSnapshotRef.current;
+      moveStartSnapshotRef.current = null;
+      if (snapshot) {
+        setPast((h) => [...h.slice(-49), snapshot]);
+        setFuture([]);
+      }
+      setDiagram((prev) => ({
+        ...prev,
+        clusters: (prev.clusters ?? []).map((c) =>
+          c.id === clusterId ? { ...c, x, y } : c,
+        ),
+      }));
+    },
+    [],
+  );
+
+  const handleRenameCluster = useCallback(
+    (clusterId: string, name: string): void => {
+      commitDiagram((prev) => ({
+        ...prev,
+        clusters: (prev.clusters ?? []).map((c) =>
+          c.id === clusterId ? { ...c, name } : c,
+        ),
+      }));
+    },
+    [commitDiagram],
+  );
+
+  const handleDeleteCluster = useCallback(
+    (clusterId: string): void => {
+      commitDiagram((prev) => ({
+        ...prev,
+        clusters: (prev.clusters ?? []).filter((c) => c.id !== clusterId),
+      }));
+    },
+    [commitDiagram],
+  );
+
   const handleUpdateRequirements = useCallback(
     (patch: Partial<SystemRequirements>): void => {
       commitDiagram((prev) => ({
@@ -807,6 +889,7 @@ export function App() {
           activeChallengeId={diagram.activeChallengeId}
           onClose={() => setPaletteOpen(false)}
           onAddComponent={handleAddComponent}
+          onAddCluster={handleAddCluster}
           onLoadPreset={handleLoadPreset}
         />
 
@@ -816,6 +899,7 @@ export function App() {
               nodes={diagram.nodes}
               edges={diagram.edges}
               notes={diagram.notes}
+              clusters={diagram.clusters ?? []}
               toolMode={toolMode}
               selectedNodeId={selectedNodeId}
               selectedEdgeId={selectedEdgeId}
@@ -848,6 +932,9 @@ export function App() {
               onUpdateNote={handleUpdateNote}
               onDeleteNote={handleDeleteNote}
               onMoveNote={handleMoveNote}
+              onMoveCluster={handleMoveCluster}
+              onRenameCluster={handleRenameCluster}
+              onDeleteCluster={handleDeleteCluster}
               onLoadPreset={handleLoadPreset}
             />
           </ErrorBoundary>

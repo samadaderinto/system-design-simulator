@@ -121,4 +121,83 @@ describe('simulationEngine', () => {
       expect(bad.error.code).toBe('IMPORT_PARSE_ERROR');
     }
   });
+
+  it('models sharding skew, shard count storage, cross-region latency, and Bloom filters', () => {
+    const baseReq = {
+      name: 'Sharding & Zones Test',
+      targetReadRps: 6000,
+      targetWriteRps: 2000,
+      avgPayloadKb: 4,
+      totalDataSizeGb: 10000,
+      maxP95LatencyMs: 120,
+      minAvailabilityPct: 99.9,
+      peakMultiplier: 1,
+      requireAsyncWrite: false,
+      requireCdnForRead: false,
+    };
+
+    const hashDiagram: DiagramState = {
+      version: 1,
+      title: 'Hash Sharded',
+      activeChallengeId: null,
+      nodes: [
+        createNode('c', 'client', 0, 0),
+        createNode('db', 'database_nosql', 300, 0, {
+          config: {
+            replicas: 4,
+            rpsPerReplica: 2500,
+            storageGbPerReplica: 3000,
+            sharded: true,
+            shardingStrategy: 'hash',
+            shardCount: 6,
+            patterns: [],
+          },
+        }),
+      ],
+      edges: [{ id: 'e1', sourceId: 'c', targetId: 'db', label: 'TCP', protocol: 'TCP' }],
+      notes: [],
+      clusters: [],
+      requirements: baseReq,
+    };
+
+    const rangeDiagram: DiagramState = {
+      ...hashDiagram,
+      nodes: [
+        createNode('c', 'client', 0, 0),
+        createNode('db', 'database_nosql', 300, 0, {
+          config: {
+            replicas: 4,
+            rpsPerReplica: 2500,
+            storageGbPerReplica: 3000,
+            sharded: true,
+            shardingStrategy: 'numeric_range',
+            shardCount: 6,
+            patterns: ['bloom_filter'],
+          },
+        }),
+      ],
+      clusters: [
+        { id: 'r1', name: 'US-East', kind: 'region', x: -40, y: -40, width: 260, height: 200 },
+        { id: 'r2', name: 'EU-West', kind: 'region', x: 260, y: -40, width: 260, height: 200 },
+      ],
+    };
+
+    const hashRes = runSimulation(hashDiagram);
+    const rangeRes = runSimulation(rangeDiagram);
+    expect(hashRes.ok && rangeRes.ok).toBe(true);
+    if (!hashRes.ok || !rangeRes.ok) return;
+
+    // 6 shards * 3000 GB = 18000 GB
+    expect(hashRes.value.totalStorageCapacityGb).toBe(18000);
+    // Cross-region hop adds ~35ms latency before p95 multiplier
+    expect(rangeRes.value.estimatedP95LatencyMs).toBeGreaterThan(
+      hashRes.value.estimatedP95LatencyMs + 30,
+    );
+    // Bloom filter reduces read traffic on storage node by 15%
+    const dbHash = hashRes.value.nodeMetrics.find((m) => m.nodeId === 'db');
+    const dbRange = rangeRes.value.nodeMetrics.find((m) => m.nodeId === 'db');
+    expect(dbRange?.readRps).toBeCloseTo((dbHash?.readRps ?? 0) * 0.85, 1);
+    // Numeric range skew raises utilization relative to hash even with bloom filter
+    expect(dbRange?.utilizationPct).toBeGreaterThan(dbHash?.utilizationPct ?? 0);
+  });
 });

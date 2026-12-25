@@ -273,7 +273,7 @@ export const COMPONENT_LIST: readonly ComponentSpec[] = Object.values(COMPONENT_
 
 export function createDefaultNodeConfig(kind: ComponentKind): NodeConfig {
   const spec = COMPONENT_SPECS[kind];
-  return {
+  const base: NodeConfig = {
     replicas: spec.defaultReplicas,
     rpsPerReplica: spec.defaultRpsPerReplica,
     latencyMs: spec.defaultLatencyMs,
@@ -283,7 +283,32 @@ export function createDefaultNodeConfig(kind: ComponentKind): NodeConfig {
     costPerReplicaUsd: spec.defaultCostPerReplicaUsd,
     replicated: spec.defaultReplicas > 1,
     sharded: kind === 'database_nosql',
+    patterns: [],
   };
+
+  if (kind === 'load_balancer') {
+    return { ...base, toolId: 'nginx', loadBalancingAlgorithm: 'round_robin' };
+  }
+  if (kind === 'service' || kind === 'worker') {
+    return { ...base, runtime: 'go' };
+  }
+  if (kind === 'message_queue') {
+    return { ...base, toolId: 'kafka' };
+  }
+  if (kind === 'database_sql') {
+    return { ...base, toolId: 'postgres', shardingStrategy: 'none', shardCount: 1 };
+  }
+  if (kind === 'database_nosql') {
+    return { ...base, toolId: 'dynamodb', shardingStrategy: 'hash', shardCount: spec.defaultReplicas };
+  }
+  if (kind === 'cache') {
+    return { ...base, toolId: 'redis', shardingStrategy: 'hash', shardCount: spec.defaultReplicas };
+  }
+  if (kind === 'cdn') {
+    return { ...base, toolId: 'cloudfront' };
+  }
+
+  return base;
 }
 
 export function createNode(

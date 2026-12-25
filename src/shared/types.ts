@@ -42,6 +42,51 @@ export interface ComponentSpec {
   readonly isEntryPoint: boolean;
 }
 
+export type ShardingStrategy =
+  | 'none'
+  | 'hash'
+  | 'numeric_range'
+  | 'alpha_range'
+  | 'directory';
+
+export type LoadBalancingAlgorithm =
+  | 'round_robin'
+  | 'weighted_round_robin'
+  | 'least_connections'
+  | 'ip_hash'
+  | 'consistent_hash';
+
+export type ServiceRuntime =
+  | 'go'
+  | 'rust'
+  | 'nodejs'
+  | 'python'
+  | 'java'
+  | 'csharp';
+
+export type DistributedPattern =
+  | 'consistent_hashing'
+  | 'token_bucket'
+  | 'sliding_window'
+  | 'leaky_bucket'
+  | 'circuit_breaker'
+  | 'saga_2pc'
+  | 'bloom_filter'
+  | 'raft_leader'
+  | 'idempotency_keys';
+
+export type ClusterKind = 'region' | 'vpc' | 'az' | 'k8s_cluster';
+
+export interface ClusterZone {
+  readonly id: string;
+  readonly name: string;
+  readonly kind: ClusterKind;
+  readonly x: number;
+  readonly y: number;
+  readonly width: number;
+  readonly height: number;
+}
+
 export interface NodeConfig {
   readonly replicas: number;
   readonly rpsPerReplica: number;
@@ -52,6 +97,12 @@ export interface NodeConfig {
   readonly costPerReplicaUsd: number;
   readonly replicated: boolean;
   readonly sharded: boolean;
+  readonly toolId?: string;
+  readonly shardingStrategy?: ShardingStrategy;
+  readonly shardCount?: number;
+  readonly loadBalancingAlgorithm?: LoadBalancingAlgorithm;
+  readonly runtime?: ServiceRuntime;
+  readonly patterns?: readonly DistributedPattern[];
 }
 
 export interface ArchitectureNode {
@@ -87,6 +138,7 @@ export interface DiagramState {
   readonly nodes: readonly ArchitectureNode[];
   readonly edges: readonly ConnectionEdge[];
   readonly notes: readonly CanvasNote[];
+  readonly clusters?: readonly ClusterZone[];
   readonly requirements: SystemRequirements;
 }
 

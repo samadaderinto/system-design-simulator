@@ -9,6 +9,13 @@ import {
 import { Link2, Sparkles, StickyNote, Trash2 } from 'lucide-react';
 import { ComponentIcon, COMPONENT_STYLES } from '../../components/ComponentIcon';
 import { formatLatencyMs, formatPct, formatRps } from '../../engines/format';
+import {
+  CLUSTER_KIND_LABELS,
+  getToolProfileById,
+  LOAD_BALANCING_ALGORITHMS,
+  SERVICE_RUNTIMES,
+  SHARDING_STRATEGIES,
+} from '../../shared/architectureProfiles';
 import { CHALLENGE_PRESETS } from '../../shared/presets';
 import type { CanvasToolMode } from '../../shared/stateMachines';
 import type {
@@ -16,6 +23,7 @@ import type {
   CanvasNote,
   ChallengePreset,
   CheckStatus,
+  ClusterZone,
   ConnectionEdge,
   NodeSimulationMetric,
   SimulationReport,
@@ -28,6 +36,7 @@ interface WhiteboardCanvasProps {
   readonly nodes: readonly ArchitectureNode[];
   readonly edges: readonly ConnectionEdge[];
   readonly notes: readonly CanvasNote[];
+  readonly clusters: readonly ClusterZone[];
   readonly toolMode: CanvasToolMode;
   readonly selectedNodeId: string | null;
   readonly selectedEdgeId: string | null;
@@ -50,11 +59,14 @@ interface WhiteboardCanvasProps {
   readonly onUpdateNote: (noteId: string, text: string) => void;
   readonly onDeleteNote: (noteId: string) => void;
   readonly onMoveNote: (noteId: string, x: number, y: number, commitHistory: boolean) => void;
+  readonly onMoveCluster: (clusterId: string, x: number, y: number, commitHistory: boolean) => void;
+  readonly onRenameCluster: (clusterId: string, name: string) => void;
+  readonly onDeleteCluster: (clusterId: string) => void;
   readonly onLoadPreset: (preset: ChallengePreset, includeStarterNodes: boolean) => void;
 }
 
 interface DragState {
-  readonly kind: 'node' | 'note' | 'pan';
+  readonly kind: 'node' | 'note' | 'cluster' | 'pan';
   readonly targetId: string | null;
   readonly startClientX: number;
   readonly startClientY: number;
@@ -116,6 +128,7 @@ export function WhiteboardCanvas({
   nodes,
   edges,
   notes,
+  clusters,
   toolMode,
   selectedNodeId,
   selectedEdgeId,
@@ -138,6 +151,9 @@ export function WhiteboardCanvas({
   onUpdateNote,
   onDeleteNote,
   onMoveNote,
+  onMoveCluster,
+  onRenameCluster,
+  onDeleteCluster,
   onLoadPreset,
 }: WhiteboardCanvasProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -145,6 +161,8 @@ export function WhiteboardCanvas({
   const [editingNodeId, setEditingNodeId] = useState<string | null>(null);
   const [editingNodeLabel, setEditingNodeLabel] = useState<string>('');
   const [editingNoteId, setEditingNoteId] = useState<string | null>(null);
+  const [editingClusterId, setEditingClusterId] = useState<string | null>(null);
+  const [editingClusterName, setEditingClusterName] = useState<string>('');
   const [cursorWorld, setCursorWorld] = useState<{ readonly x: number; readonly y: number } | null>(
     null,
   );
@@ -182,6 +200,8 @@ export function WhiteboardCanvas({
         onMoveNode(dragState.targetId, Math.round(dragState.originX + dx), Math.round(dragState.originY + dy), false);
       } else if (dragState.kind === 'note' && dragState.targetId) {
         onMoveNote(dragState.targetId, Math.round(dragState.originX + dx), Math.round(dragState.originY + dy), false);
+      } else if (dragState.kind === 'cluster' && dragState.targetId) {
+        onMoveCluster(dragState.targetId, Math.round(dragState.originX + dx), Math.round(dragState.originY + dy), false);
       }
     };
 
@@ -193,6 +213,8 @@ export function WhiteboardCanvas({
           onMoveNode(dragState.targetId, Math.round(dragState.originX + dx), Math.round(dragState.originY + dy), true);
         } else if (dragState.kind === 'note' && dragState.targetId) {
           onMoveNote(dragState.targetId, Math.round(dragState.originX + dx), Math.round(dragState.originY + dy), true);
+        } else if (dragState.kind === 'cluster' && dragState.targetId) {
+          onMoveCluster(dragState.targetId, Math.round(dragState.originX + dx), Math.round(dragState.originY + dy), true);
         }
       }
       setDragState(null);
@@ -204,7 +226,7 @@ export function WhiteboardCanvas({
       window.removeEventListener('pointermove', handleMove);
       window.removeEventListener('pointerup', handleUp);
     };
-  }, [dragState, onMoveNode, onMoveNote, onPanChange, zoom]);
+  }, [dragState, onMoveCluster, onMoveNode, onMoveNote, onPanChange, zoom]);
 
   const toWorldPoint = (clientX: number, clientY: number): { readonly x: number; readonly y: number } => {
     const rect = containerRef.current?.getBoundingClientRect();
@@ -315,7 +337,7 @@ export function WhiteboardCanvas({
       className={`whiteboard-grid-light relative h-full w-full overflow-hidden bg-slate-50 select-none dark:bg-slate-950 ${cursorClass}`}
     >
       {/* Empty state — clean canvas with 1-click starters */}
-      {nodes.length === 0 && notes.length === 0 && (
+      {nodes.length === 0 && notes.length === 0 && clusters.length === 0 && (
         <div
           data-canvas-bg="true"
           className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center p-6"
@@ -361,6 +383,95 @@ export function WhiteboardCanvas({
           transform: `translate(${pan.x}px, ${pan.y}px) scale(${zoom})`,
         }}
       >
+        {/* Cluster / Region / VPC / AZ Grouping Zones */}
+        {clusters.map((cluster) => (
+          <div
+            key={cluster.id}
+            data-testid={`canvas-cluster-${cluster.id}`}
+            style={{
+              left: cluster.x,
+              top: cluster.y,
+              width: cluster.width,
+              height: cluster.height,
+            }}
+            className="pointer-events-none absolute rounded-2xl border-2 border-dashed border-sky-400/70 bg-sky-50/35 dark:border-sky-600/60 dark:bg-sky-950/20"
+          >
+            <div
+              onPointerDown={(event) => {
+                event.stopPropagation();
+                setDragState({
+                  kind: 'cluster',
+                  targetId: cluster.id,
+                  startClientX: event.clientX,
+                  startClientY: event.clientY,
+                  originX: cluster.x,
+                  originY: cluster.y,
+                  moved: false,
+                });
+              }}
+              className="pointer-events-auto inline-flex cursor-grab items-center gap-1.5 rounded-tl-xl rounded-br-xl border-r border-b border-sky-300 bg-sky-100/90 px-2.5 py-1 text-[11px] font-semibold text-sky-900 active:cursor-grabbing dark:border-sky-700 dark:bg-sky-950/90 dark:text-sky-200"
+            >
+              <span className="rounded bg-white/80 px-1 py-0.5 text-[9px] font-bold uppercase tracking-wider text-sky-700 dark:bg-slate-900/70 dark:text-sky-300">
+                {CLUSTER_KIND_LABELS[cluster.kind]}
+              </span>
+              {editingClusterId === cluster.id ? (
+                <input
+                  autoFocus
+                  type="text"
+                  aria-label="Cluster name editor"
+                  value={editingClusterName}
+                  onPointerDown={(e) => e.stopPropagation()}
+                  onChange={(e) => setEditingClusterName(e.target.value)}
+                  onBlur={() => {
+                    const trimmed = editingClusterName.trim();
+                    if (trimmed.length > 0) {
+                      onRenameCluster(cluster.id, trimmed);
+                    }
+                    setEditingClusterId(null);
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      const trimmed = editingClusterName.trim();
+                      if (trimmed.length > 0) {
+                        onRenameCluster(cluster.id, trimmed);
+                      }
+                      setEditingClusterId(null);
+                    } else if (e.key === 'Escape') {
+                      setEditingClusterId(null);
+                    }
+                  }}
+                  className="w-28 rounded border border-sky-400 bg-white px-1 py-0.5 text-[11px] text-slate-900 outline-none dark:border-sky-500 dark:bg-slate-900 dark:text-slate-100"
+                />
+              ) : (
+                <button
+                  type="button"
+                  onDoubleClick={(e) => {
+                    e.stopPropagation();
+                    setEditingClusterId(cluster.id);
+                    setEditingClusterName(cluster.name);
+                  }}
+                  title="Double-click to rename cluster"
+                  className="max-w-[140px] truncate"
+                >
+                  {cluster.name}
+                </button>
+              )}
+              <button
+                type="button"
+                aria-label={`Delete cluster ${cluster.name}`}
+                onPointerDown={(e) => e.stopPropagation()}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onDeleteCluster(cluster.id);
+                }}
+                className="rounded p-0.5 text-sky-700 hover:bg-sky-200/80 dark:text-sky-300 dark:hover:bg-sky-900"
+              >
+                <Trash2 className="h-3 w-3" />
+              </button>
+            </div>
+          </div>
+        ))}
+
         {/* SVG Edges Layer */}
         <svg className="pointer-events-none absolute top-0 left-0 h-[4000px] w-[4000px] overflow-visible">
           <defs>
@@ -592,7 +703,7 @@ export function WhiteboardCanvas({
                       {node.label}
                     </button>
                   )}
-                  <div className="mt-0.5 flex items-center gap-1.5 text-[10px] text-slate-500 dark:text-slate-400">
+                  <div className="mt-0.5 flex flex-wrap items-center gap-1 text-[10px] text-slate-500 dark:text-slate-400">
                     <span>{node.config.replicas}x</span>
                     <span>·</span>
                     <span>{node.config.latencyMs}ms</span>
@@ -600,11 +711,40 @@ export function WhiteboardCanvas({
                       <>
                         <span>·</span>
                         <span className="font-medium text-teal-600 dark:text-teal-400">
-                          Sharded
+                          {node.config.shardingStrategy && node.config.shardingStrategy !== 'none'
+                            ? SHARDING_STRATEGIES[node.config.shardingStrategy].shortLabel
+                            : 'Sharded'}
                         </span>
                       </>
                     )}
                   </div>
+                  {(node.config.toolId ||
+                    node.config.runtime ||
+                    (node.kind === 'load_balancer' && node.config.loadBalancingAlgorithm) ||
+                    (node.config.patterns && node.config.patterns.length > 0)) && (
+                    <div className="mt-1 flex flex-wrap gap-1">
+                      {node.config.toolId && getToolProfileById(node.config.toolId) && (
+                        <span className="rounded bg-slate-100 px-1 py-0.5 text-[9px] font-medium text-slate-700 dark:bg-slate-800 dark:text-slate-300">
+                          {getToolProfileById(node.config.toolId)?.name}
+                        </span>
+                      )}
+                      {node.config.runtime && (
+                        <span className="rounded bg-emerald-50 px-1 py-0.5 text-[9px] font-medium text-emerald-700 dark:bg-emerald-950/70 dark:text-emerald-300">
+                          {SERVICE_RUNTIMES[node.config.runtime].label}
+                        </span>
+                      )}
+                      {node.kind === 'load_balancer' && node.config.loadBalancingAlgorithm && (
+                        <span className="rounded bg-violet-50 px-1 py-0.5 text-[9px] font-medium text-violet-700 dark:bg-violet-950/70 dark:text-violet-300">
+                          {LOAD_BALANCING_ALGORITHMS[node.config.loadBalancingAlgorithm].shortLabel}
+                        </span>
+                      )}
+                      {node.config.patterns && node.config.patterns.length > 0 && (
+                        <span className="rounded bg-indigo-50 px-1 py-0.5 text-[9px] font-medium text-indigo-700 dark:bg-indigo-950/70 dark:text-indigo-300">
+                          {node.config.patterns.length} pat.
+                        </span>
+                      )}
+                    </div>
+                  )}
                 </div>
                 {metric && (
                   <span
