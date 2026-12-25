@@ -177,4 +177,35 @@ describe('System Design Simulator integration', () => {
     expect(screen.getByDisplayValue('/api/v1/events')).toBeInTheDocument();
     expect(screen.getAllByDisplayValue(/wefrf432/)).toHaveLength(2);
   });
+
+  it('marquee-selects multiple nodes in a box and deletes them with Delete key', () => {
+    render(<App />);
+    fireEvent.click(screen.getByRole('button', { name: 'Try URL Shortener' }));
+    const initialNodes = screen.getAllByTestId(/^canvas-node-/);
+    expect(initialNodes.length).toBeGreaterThanOrEqual(4);
+
+    const canvas = document.querySelector('[data-canvas-bg="true"]');
+    expect(canvas).toBeTruthy();
+    if (!canvas) return;
+
+    fireEvent(
+      canvas,
+      new MouseEvent('pointerdown', { bubbles: true, cancelable: true, button: 0, clientX: 0, clientY: 0 }),
+    );
+    fireEvent(
+      window,
+      new MouseEvent('pointermove', { bubbles: true, cancelable: true, button: 0, clientX: 1200, clientY: 600 }),
+    );
+    expect(screen.getByTestId('marquee-selection-box')).toBeInTheDocument();
+    fireEvent(
+      window,
+      new MouseEvent('pointerup', { bubbles: true, cancelable: true, button: 0, clientX: 1200, clientY: 600 }),
+    );
+
+    expect(screen.getByTestId('bulk-selection-bar')).toBeInTheDocument();
+    fireEvent.keyDown(window, { key: 'Delete' });
+
+    expect(screen.queryByTestId(/^canvas-node-/)).not.toBeInTheDocument();
+    expect(screen.queryByTestId('bulk-selection-bar')).not.toBeInTheDocument();
+  });
 });

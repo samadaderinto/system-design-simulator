@@ -40,6 +40,9 @@ interface WhiteboardCanvasProps {
   readonly toolMode: CanvasToolMode;
   readonly selectedNodeId: string | null;
   readonly selectedEdgeId: string | null;
+  readonly selectedNodeIds: readonly string[];
+  readonly selectedNoteIds: readonly string[];
+  readonly selectedClusterIds: readonly string[];
   readonly connectSourceId: string | null;
   readonly zoom: number;
   readonly pan: { readonly x: number; readonly y: number };
@@ -48,6 +51,13 @@ interface WhiteboardCanvasProps {
   readonly onZoomChange: (nextZoom: number) => void;
   readonly onSelectNode: (nodeId: string | null) => void;
   readonly onSelectEdge: (edgeId: string | null) => void;
+  readonly onBulkSelect: (selection: {
+    readonly nodeIds: readonly string[];
+    readonly noteIds: readonly string[];
+    readonly clusterIds: readonly string[];
+  }) => void;
+  readonly onBulkDelete: () => void;
+  readonly onClearBulkSelection: () => void;
   readonly onMoveNode: (nodeId: string, x: number, y: number, commitHistory: boolean) => void;
   readonly onRenameNode: (nodeId: string, label: string) => void;
   readonly onDeleteNode: (nodeId: string) => void;
@@ -66,13 +76,20 @@ interface WhiteboardCanvasProps {
 }
 
 interface DragState {
-  readonly kind: 'node' | 'note' | 'cluster' | 'pan';
+  readonly kind: 'node' | 'note' | 'cluster' | 'pan' | 'marquee';
   readonly targetId: string | null;
   readonly startClientX: number;
   readonly startClientY: number;
   readonly originX: number;
   readonly originY: number;
   readonly moved: boolean;
+}
+
+interface MarqueeRect {
+  readonly startX: number;
+  readonly startY: number;
+  readonly curX: number;
+  readonly curY: number;
 }
 
 function statusRingClass(status: CheckStatus | undefined): string {
@@ -132,6 +149,9 @@ export function WhiteboardCanvas({
   toolMode,
   selectedNodeId,
   selectedEdgeId,
+  selectedNodeIds,
+  selectedNoteIds,
+  selectedClusterIds,
   connectSourceId,
   zoom,
   pan,
@@ -140,6 +160,9 @@ export function WhiteboardCanvas({
   onZoomChange,
   onSelectNode,
   onSelectEdge,
+  onBulkSelect,
+  onBulkDelete,
+  onClearBulkSelection,
   onMoveNode,
   onRenameNode,
   onDeleteNode,
@@ -163,6 +186,7 @@ export function WhiteboardCanvas({
   const [editingNoteId, setEditingNoteId] = useState<string | null>(null);
   const [editingClusterId, setEditingClusterId] = useState<string | null>(null);
   const [editingClusterName, setEditingClusterName] = useState<string>('');
+  const [marquee, setMarquee] = useState<MarqueeRect | null>(null);
   const [cursorWorld, setCursorWorld] = useState<{ readonly x: number; readonly y: number } | null>(
     null,
   );
@@ -202,6 +226,13 @@ export function WhiteboardCanvas({
         onMoveNote(dragState.targetId, Math.round(dragState.originX + dx), Math.round(dragState.originY + dy), false);
       } else if (dragState.kind === 'cluster' && dragState.targetId) {
         onMoveCluster(dragState.targetId, Math.round(dragState.originX + dx), Math.round(dragState.originY + dy), false);
+      } else if (dragState.kind === 'marquee') {
+        const rect = containerRef.current?.getBoundingClientRect();
+        if (rect) {
+          const curX = (event.clientX - rect.left - pan.x) / zoom;
+          const curY = (event.clientY - rect.top - pan.y) / zoom;
+          setMarquee({ startX: dragState.originX, startY: dragState.originY, curX, curY });
+        }
       }
     };
 
@@ -215,8 +246,31 @@ export function WhiteboardCanvas({
           onMoveNote(dragState.targetId, Math.round(dragState.originX + dx), Math.round(dragState.originY + dy), true);
         } else if (dragState.kind === 'cluster' && dragState.targetId) {
           onMoveCluster(dragState.targetId, Math.round(dragState.originX + dx), Math.round(dragState.originY + dy), true);
+        } else if (dragState.kind === 'marquee') {
+          const rect = containerRef.current?.getBoundingClientRect();
+          if (rect) {
+            const endX = (event.clientX - rect.left - pan.x) / zoom;
+            const endY = (event.clientY - rect.top - pan.y) / zoom;
+            const minX = Math.min(dragState.originX, endX);
+            const maxX = Math.max(dragState.originX, endX);
+            const minY = Math.min(dragState.originY, endY);
+            const maxY = Math.max(dragState.originY, endY);
+            const intersects = (x: number, y: number, w: number, h: number): boolean =>
+              x + w >= minX && x <= maxX && y + h >= minY && y <= maxY;
+            const hitNodes = nodes
+              .filter((n) => intersects(n.x, n.y, NODE_WIDTH, NODE_HEIGHT))
+              .map((n) => n.id);
+            const hitNotes = notes
+              .filter((n) => intersects(n.x, n.y, 192, 90))
+              .map((n) => n.id);
+            const hitClusters = clusters
+              .filter((c) => intersects(c.x, c.y, c.width, c.height))
+              .map((c) => c.id);
+            onBulkSelect({ nodeIds: hitNodes, noteIds: hitNotes, clusterIds: hitClusters });
+          }
         }
       }
+      setMarquee(null);
       setDragState(null);
     };
 
@@ -226,7 +280,7 @@ export function WhiteboardCanvas({
       window.removeEventListener('pointermove', handleMove);
       window.removeEventListener('pointerup', handleUp);
     };
-  }, [dragState, onMoveCluster, onMoveNode, onMoveNote, onPanChange, zoom]);
+  }, [clusters, dragState, nodes, notes, onBulkSelect, onMoveCluster, onMoveNode, onMoveNote, onPanChange, pan.x, pan.y, zoom]);
 
   const toWorldPoint = (clientX: number, clientY: number): { readonly x: number; readonly y: number } => {
     const rect = containerRef.current?.getBoundingClientRect();
@@ -257,10 +311,23 @@ export function WhiteboardCanvas({
 
     onSelectNode(null);
     onSelectEdge(null);
+    onClearBulkSelection();
     setEditingNodeId(null);
     setEditingNoteId(null);
 
-    if (toolMode === 'pan' || event.button === 1 || event.button === 0) {
+    if (toolMode === 'select' && event.button === 0) {
+      const point = toWorldPoint(event.clientX, event.clientY);
+      setMarquee({ startX: point.x, startY: point.y, curX: point.x, curY: point.y });
+      setDragState({
+        kind: 'marquee',
+        targetId: null,
+        startClientX: event.clientX,
+        startClientY: event.clientY,
+        originX: point.x,
+        originY: point.y,
+        moved: false,
+      });
+    } else if (toolMode === 'pan' || event.button === 1) {
       setDragState({
         kind: 'pan',
         targetId: null,
@@ -678,7 +745,7 @@ export function WhiteboardCanvas({
         {/* Architecture Nodes */}
         {nodes.map((node) => {
           const style = COMPONENT_STYLES[node.kind];
-          const isSelected = node.id === selectedNodeId;
+          const isSelected = node.id === selectedNodeId || selectedNodeIds.includes(node.id);
           const isConnectSource = node.id === connectSourceId;
           const metric = metricByNodeId.get(node.id);
 
@@ -955,7 +1022,47 @@ export function WhiteboardCanvas({
             )}
           </div>
         ))}
+        {/* Excalidraw-style Marquee Selection Box */}
+        {marquee && (
+          <div
+            data-testid="marquee-selection-box"
+            style={{
+              left: Math.min(marquee.startX, marquee.curX),
+              top: Math.min(marquee.startY, marquee.curY),
+              width: Math.abs(marquee.curX - marquee.startX),
+              height: Math.abs(marquee.curY - marquee.startY),
+            }}
+            className="pointer-events-none absolute z-30 rounded border border-indigo-500 bg-indigo-500/15 dark:border-indigo-400 dark:bg-indigo-400/20"
+          />
+        )}
       </div>
+
+      {/* Bulk selection action bar */}
+      {selectedNodeIds.length + selectedNoteIds.length + selectedClusterIds.length > 0 && (
+        <div
+          data-testid="bulk-selection-bar"
+          className="pointer-events-auto absolute bottom-4 left-1/2 z-20 flex -translate-x-1/2 items-center gap-2 rounded-full border border-indigo-300 bg-white/95 px-3.5 py-1.5 text-xs font-medium text-slate-900 shadow-lg backdrop-blur dark:border-indigo-600 dark:bg-slate-900/95 dark:text-slate-100"
+        >
+          <span>
+            {selectedNodeIds.length + selectedNoteIds.length + selectedClusterIds.length} selected
+          </span>
+          <button
+            type="button"
+            onClick={onBulkDelete}
+            className="inline-flex items-center gap-1 rounded-full bg-rose-600 px-2.5 py-0.5 text-[11px] font-semibold text-white transition hover:bg-rose-500"
+          >
+            <Trash2 className="h-3 w-3" />
+            Delete (Del)
+          </button>
+          <button
+            type="button"
+            onClick={onClearBulkSelection}
+            className="rounded-full border border-slate-300 px-2 py-0.5 text-[11px] font-medium text-slate-600 hover:bg-slate-100 dark:border-slate-600 dark:text-slate-300 dark:hover:bg-slate-800"
+          >
+            Clear
+          </button>
+        </div>
+      )}
 
       {/* Connecting mode banner in dedicated top-center safe slot */}
       {connectSourceNode && (

@@ -103,6 +103,9 @@ export function App() {
 
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
   const [selectedEdgeId, setSelectedEdgeId] = useState<string | null>(null);
+  const [selectedNodeIds, setSelectedNodeIds] = useState<readonly string[]>([]);
+  const [selectedNoteIds, setSelectedNoteIds] = useState<readonly string[]>([]);
+  const [selectedClusterIds, setSelectedClusterIds] = useState<readonly string[]>([]);
   const [connectSourceId, setConnectSourceId] = useState<string | null>(null);
 
   const [zoom, setZoom] = useState<number>(1);
@@ -229,6 +232,31 @@ export function App() {
     [commitDiagram],
   );
 
+  const handleClearBulkSelection = useCallback((): void => {
+    setSelectedNodeIds([]);
+    setSelectedNoteIds([]);
+    setSelectedClusterIds([]);
+  }, []);
+
+  const handleBulkDelete = useCallback((): void => {
+    const nodeSet = new Set(selectedNodeIds);
+    const noteSet = new Set(selectedNoteIds);
+    const clusterSet = new Set(selectedClusterIds);
+    if (nodeSet.size === 0 && noteSet.size === 0 && clusterSet.size === 0) {
+      return;
+    }
+    commitDiagram((prev) => ({
+      ...prev,
+      nodes: prev.nodes.filter((n) => !nodeSet.has(n.id)),
+      edges: prev.edges.filter((e) => !nodeSet.has(e.sourceId) && !nodeSet.has(e.targetId)),
+      notes: prev.notes.filter((n) => !noteSet.has(n.id)),
+      clusters: (prev.clusters ?? []).filter((c) => !clusterSet.has(c.id)),
+    }));
+    setSelectedNodeId((id) => (id && nodeSet.has(id) ? null : id));
+    setConnectSourceId((id) => (id && nodeSet.has(id) ? null : id));
+    handleClearBulkSelection();
+  }, [commitDiagram, handleClearBulkSelection, selectedClusterIds, selectedNodeIds, selectedNoteIds]);
+
   // Global keyboard shortcuts
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent): void => {
@@ -274,11 +302,15 @@ export function App() {
           break;
         case 'escape':
           setConnectSourceId(null);
+          handleClearBulkSelection();
           setToolMode('select');
           break;
         case 'delete':
         case 'backspace':
-          if (selectedNodeId) {
+          if (selectedNodeIds.length > 0 || selectedNoteIds.length > 0 || selectedClusterIds.length > 0) {
+            event.preventDefault();
+            handleBulkDelete();
+          } else if (selectedNodeId) {
             event.preventDefault();
             handleDeleteNode(selectedNodeId);
           } else if (selectedEdgeId) {
@@ -291,7 +323,19 @@ export function App() {
 
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [handleDeleteEdge, handleDeleteNode, handleRedo, handleUndo, selectedEdgeId, selectedNodeId]);
+  }, [
+    handleBulkDelete,
+    handleClearBulkSelection,
+    handleDeleteEdge,
+    handleDeleteNode,
+    handleRedo,
+    handleUndo,
+    selectedClusterIds.length,
+    selectedEdgeId,
+    selectedNodeId,
+    selectedNodeIds.length,
+    selectedNoteIds.length,
+  ]);
 
   const handleAddComponent = useCallback(
     (kind: ComponentKind): void => {
@@ -977,6 +1021,9 @@ export function App() {
               toolMode={toolMode}
               selectedNodeId={selectedNodeId}
               selectedEdgeId={selectedEdgeId}
+              selectedNodeIds={selectedNodeIds}
+              selectedNoteIds={selectedNoteIds}
+              selectedClusterIds={selectedClusterIds}
               connectSourceId={connectSourceId}
               zoom={zoom}
               pan={pan}
@@ -986,15 +1033,26 @@ export function App() {
               onSelectNode={(id) => {
                 setSelectedNodeId(id);
                 if (id) {
+                  handleClearBulkSelection();
                   setInspectorTab('whiteboard');
                 }
               }}
               onSelectEdge={(id) => {
                 setSelectedEdgeId(id);
                 if (id) {
+                  handleClearBulkSelection();
                   setInspectorTab('whiteboard');
                 }
               }}
+              onBulkSelect={({ nodeIds, noteIds, clusterIds }) => {
+                setSelectedNodeIds(nodeIds);
+                setSelectedNoteIds(noteIds);
+                setSelectedClusterIds(clusterIds);
+                setSelectedNodeId(nodeIds.length === 1 ? (nodeIds[0] ?? null) : null);
+                setSelectedEdgeId(null);
+              }}
+              onBulkDelete={handleBulkDelete}
+              onClearBulkSelection={handleClearBulkSelection}
               onMoveNode={handleMoveNode}
               onRenameNode={handleRenameNode}
               onDeleteNode={handleDeleteNode}
