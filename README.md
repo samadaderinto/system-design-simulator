@@ -1,17 +1,62 @@
 # System Design Simulator
 
-Design distributed architectures on an interactive whiteboard and simulate whether they pass your scale, data size, latency, availability, and topology requirements.
+Place architecture components on a whiteboard, wire connections, and simulate whether your design passes scale, data size, latency, availability, and topology requirements. Runs locally with auto-save — no account or internet connection required.
 
-## What you can do
+[Download v0.1.0](https://github.com/samadaderinto/system-design-simulator/releases/tag/v0.1.0) · [Explore the presets](#explore-the-presets) · [Run a simulation](#run-a-simulation) · [Build from source](#build-from-source)
 
-- **Place and wire components**: Add Clients, DNS, CDN, Load Balancers, API Gateways, Rate Limiters, App Services, Redis Caches, SQL/NoSQL Databases, Message Queues, Async Workers, Object Storage, and Search Indexes.
-- **Edit in place**: Double-click any component label or canvas note to edit directly on the whiteboard. No modal prompts required.
-- **Simulate requirements**: Configure read/write RPS, peak multiplier, data size, average payload size, p95 latency budget, availability SLA, and optional async/CDN policies. Run a simulation to see pass/warn/fail checks, bottleneck utilization bars, critical path latency, storage capacity (sharded vs replicated), estimated bandwidth, and monthly cost.
-- **Starter challenges**: New whiteboards start clean and empty. Use 1-click presets (URL Shortener, Social Media Feed, Realtime Chat App) to load requirements with either a starter architecture or a blank canvas.
-- **Auto-save & JSON export/import**: Changes auto-save automatically to `localStorage` via an explicit `SaveState` machine, and diagrams can be exported or imported as JSON.
-- **Light & dark mode + mobile parity**: Full light/dark styling and responsive slide-over drawers for desktop, iPad, and iPhone viewports.
+![URL Shortener simulated in dark mode showing peak load, p95 latency, storage capacity, availability, and passing requirement checks](docs/screenshots/url-shortener-dark.png)
 
-## Keyboard shortcuts
+## Download
+
+| Platform | Direct download | Installation |
+| --- | --- | --- |
+| macOS · Apple silicon | [Mac ZIP](https://github.com/samadaderinto/system-design-simulator/releases/download/v0.1.0/System-Design-Simulator-0.1.0-mac-arm64.zip) | Unzip, then drag **System Design Simulator** into Applications. |
+| Windows · x64 | [Windows installer](https://github.com/samadaderinto/system-design-simulator/releases/download/v0.1.0/System-Design-Simulator-Setup-0.1.0-x64.exe) | Run Setup, then open **System Design Simulator** from Start. |
+| Debian / Ubuntu · x64 | [Linux package](https://github.com/samadaderinto/system-design-simulator/releases/download/v0.1.0/system-design-simulator_0.1.0_amd64.deb) | In your download folder, run `sudo apt install ./system-design-simulator_0.1.0_amd64.deb`. Look under Development in Applications. |
+
+The Mac build is ad hoc signed and hasn't been notarized. Windows and Linux packages are unsigned and were checked at the package level only. Your OS may display a warning. You can compare your download with the [SHA-256 checksums](https://github.com/samadaderinto/system-design-simulator/releases/download/v0.1.0/SHA256SUMS.txt).
+
+## Explore the presets
+
+### URL Shortener · Will it hit sub-50ms p95?
+
+Click **Try URL Shortener** from the clean whiteboard (or load it from **Challenge Presets** in the left palette). Click **Simulate** to propagate 21k peak RPS (2× peak multiplier) through the Load Balancer, Shortener API, Redis cache, and sharded NoSQL links store. Every component displays utilization, incoming RPS, and estimated latency directly on the canvas.
+
+### Social Media Feed · Catch bottlenecks before scaling
+
+Load **Social Media Feed** (`50k` read RPS, `5k` write RPS, `40 TB` storage, async fan-out queue, and CDN policy). Click **Simulate** to inspect warnings when a compute tier crosses 75% utilization, then select the node to raise replicas or tune latency and re-run.
+
+![Social Media Feed in light mode showing a utilization warning on Feed Service with storage, latency, and availability checks](docs/screenshots/social-feed-light.png)
+
+<details>
+<summary>Browse all 14 components and 3 challenge presets</summary>
+
+| Category | Components |
+| --- | --- |
+| Traffic & Edge | Client / Users, DNS, CDN Edge |
+| Compute & Routing | Load Balancer, API Gateway, Rate Limiter, App Service |
+| Databases & Caching | Redis Cache, SQL Database, NoSQL Database |
+| Queues & Workers | Message Queue, Async Worker |
+| Storage & Search | Object Storage, Search Index |
+
+| Preset | Difficulty | Scale & Constraints |
+| --- | --- | --- |
+| URL Shortener | Starter | 10k read / 500 write RPS, 5 TB, ≤ 50ms p95, 99.95% SLA |
+| Social Media Feed | Intermediate | 50k read / 5k write RPS, 40 TB, ≤ 120ms p95, CDN + async queue required |
+| Realtime Chat App | Advanced | 30k read / 15k write RPS, 15 TB, ≤ 80ms p95, 99.95% SLA, async queue required |
+
+</details>
+
+## Run a simulation
+
+1. Start from a clean empty whiteboard or load a preset (either with starter nodes or blank).
+2. Add components from the left **Components** palette. Double-click any node label or canvas note to edit directly in place.
+3. Switch to **Connect** (`C`) or select a node and click **Connect** to wire traffic flows.
+4. Open the **Reqs** tab to set read/write RPS, payload size, total data size (GB), p95 latency budget, availability SLA, peak multiplier, and required CDN / async queue policies.
+5. Click **Simulate** to evaluate scale, storage (sharded vs. non-sharded replicas), queueing-adjusted p95 latency, availability, single points of failure, bandwidth, and estimated monthly cost.
+6. Changes auto-save locally via an explicit `SaveState` machine, and diagrams can be exported or imported as JSON.
+
+![Clean empty whiteboard starter screen with one-click challenge presets and keyboard shortcut hints](docs/screenshots/empty-whiteboard.png)
 
 | Shortcut | Action |
 | --- | --- |
@@ -23,12 +68,22 @@ Design distributed architectures on an interactive whiteboard and simulate wheth
 | `Del` / `Backspace` | Delete selected node or connection |
 | `Esc` | Cancel connect mode and return to Select |
 
-## Development
+## Build from source
+
+With Node.js and pnpm (or npm) installed, run the following from the repository root.
 
 ```sh
-npm install
+pnpm install --frozen-lockfile
 npm run typecheck
 npm test
 npm run build
 npm run test:e2e
 ```
+
+Use `npm run dev` for web development or `npm start` to launch the Electron desktop shell. The tests cover unit, integration, and Playwright end-to-end workflows.
+
+| Build host | Command | Output in `release/` |
+| --- | --- | --- |
+| macOS | `npm run pack:mac` | `System-Design-Simulator-0.1.0-mac-arm64.zip` |
+| Windows | `npm run pack:win` | `System-Design-Simulator-Setup-0.1.0-x64.exe` |
+| Linux | `npm run pack:linux` | `system-design-simulator_0.1.0_amd64.deb` |
