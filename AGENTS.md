@@ -42,7 +42,7 @@ System Design Simulator is a local-first interactive whiteboard and simulation s
   1. **Unit tests** (`tests/*.test.ts`): Pure simulation engine, latency/RPS/storage/availability calculators, graph validators, state machines, and storage serialization round-trips.
   2. **Integration tests** (`tests/integration.*.test.tsx`): Multi-component UI + state-machine + auto-save workflows rendered with React Testing Library (node placement, wiring, in-place editing, running simulations, sidebar toggling, theme toggle, undo/redo).
   3. **End-to-End (E2E) tests** (`tests/e2e/*.e2e.mjs` / `npm run test:e2e`): Real browser launch via Playwright against the built bundle verifying whiteboard interactions, running a simulation against requirements, pass/fail diagnostics, persistence across reloads, theme switching, and mobile viewport layout.
-- **Zero fake tests**: Never mock away the core logic under test, never assert `expect(true).toBe(true)`, and never relax assertions or skip tests to make a suite pass.
+- **Zero fake tests & never force tests to pass**: Never mock away the core logic under test, never assert `expect(true).toBe(true)`, and never relax assertions, weaken expected values, stub real code paths, or skip tests to make a failing suite pass. If a test fails because the implementation is wrong, **fix the code — never bend or force the test to pass broken code**.
 - Before concluding any task, run `npm run typecheck`, `npm test`, `npm run build`, and `npm run test:e2e`.
 
 ## 7. In-Place Editing & Clean Defaults (UX Rules)
