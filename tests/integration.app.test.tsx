@@ -81,4 +81,21 @@ describe('System Design Simulator integration', () => {
     fireEvent.click(lightToggle);
     expect(document.documentElement.classList.contains('dark')).toBe(false);
   });
+
+  it('selects and disconnects an edge via the disconnect button', () => {
+    render(<App />);
+    fireEvent.click(screen.getByRole('button', { name: 'Try URL Shortener' }));
+    const edgeEl = screen.getByTestId('canvas-edge-e-1');
+    expect(edgeEl).toBeInTheDocument();
+
+    const edgeButton = screen.getByRole('button', { name: 'HTTPS' });
+    fireEvent.pointerDown(edgeButton);
+    fireEvent.click(edgeButton);
+
+    const disconnectBtn = screen.getByRole('button', { name: 'Disconnect HTTPS' });
+    fireEvent.pointerDown(disconnectBtn);
+    fireEvent.click(disconnectBtn);
+
+    expect(screen.queryByTestId('canvas-edge-e-1')).not.toBeInTheDocument();
+  });
 });

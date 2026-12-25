@@ -420,12 +420,21 @@ export function WhiteboardCanvas({
                 : 'url(#arrow-default)';
 
             return (
-              <g key={edge.id} className="pointer-events-auto cursor-pointer">
+              <g
+                key={edge.id}
+                data-testid={`canvas-edge-${edge.id}`}
+                className="pointer-events-auto cursor-pointer"
+              >
                 <path
                   d={d}
                   fill="none"
                   stroke="transparent"
-                  strokeWidth={18}
+                  strokeWidth={22}
+                  onPointerDown={(e) => {
+                    e.stopPropagation();
+                    onSelectEdge(edge.id);
+                    onSelectNode(null);
+                  }}
                   onClick={(e) => {
                     e.stopPropagation();
                     onSelectEdge(edge.id);
@@ -438,33 +447,45 @@ export function WhiteboardCanvas({
                   strokeWidth={isSelected ? 3 : 2}
                   strokeDasharray={edge.protocol === 'Async Queue' ? '6 4' : undefined}
                   markerEnd={markerEnd}
-                  className={strokeClass}
+                  className={`pointer-events-none ${strokeClass}`}
                 />
-                <foreignObject x={midX - 48} y={midY - 12} width={96} height={24}>
-                  <button
-                    type="button"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      onSelectEdge(edge.id);
-                      onSelectNode(null);
-                    }}
-                    className={`mx-auto flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-medium shadow-xs transition ${
-                      isSelected
-                        ? 'border-indigo-400 bg-indigo-50 text-indigo-700 dark:border-indigo-500 dark:bg-indigo-950 dark:text-indigo-200'
-                        : 'border-slate-200 bg-white/95 text-slate-600 hover:border-slate-300 dark:border-slate-700 dark:bg-slate-900/95 dark:text-slate-300'
-                    }`}
+                <foreignObject x={midX - 64} y={midY - 14} width={128} height={28}>
+                  <div
+                    onPointerDown={(e) => e.stopPropagation()}
+                    className="flex h-full w-full items-center justify-center gap-1"
                   >
-                    <span className="truncate">{edge.label || edge.protocol}</span>
+                    <button
+                      type="button"
+                      onPointerDown={(e) => e.stopPropagation()}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onSelectEdge(edge.id);
+                        onSelectNode(null);
+                      }}
+                      className={`flex max-w-[92px] items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-medium shadow-xs transition ${
+                        isSelected
+                          ? 'border-indigo-400 bg-indigo-50 text-indigo-700 dark:border-indigo-500 dark:bg-indigo-950 dark:text-indigo-200'
+                          : 'border-slate-200 bg-white/95 text-slate-600 hover:border-slate-300 dark:border-slate-700 dark:bg-slate-900/95 dark:text-slate-300'
+                      }`}
+                    >
+                      <span className="truncate">{edge.label || edge.protocol}</span>
+                    </button>
                     {isSelected && (
-                      <Trash2
-                        className="h-2.5 w-2.5 shrink-0 text-rose-500"
+                      <button
+                        type="button"
+                        aria-label={`Disconnect ${edge.label || edge.protocol}`}
+                        title="Disconnect"
+                        onPointerDown={(e) => e.stopPropagation()}
                         onClick={(ev) => {
                           ev.stopPropagation();
                           onDeleteEdge(edge.id);
                         }}
-                      />
+                        className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full border border-rose-300 bg-rose-50 text-rose-600 shadow-xs transition hover:bg-rose-100 dark:border-rose-700 dark:bg-rose-950 dark:text-rose-300 dark:hover:bg-rose-900"
+                      >
+                        <Trash2 className="h-3 w-3" />
+                      </button>
                     )}
-                  </button>
+                  </div>
                 </foreignObject>
               </g>
             );
