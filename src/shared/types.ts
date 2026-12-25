@@ -27,14 +27,18 @@ export type ComponentKind =
   | 'message_queue'
   | 'object_storage'
   | 'search_index'
-  | 'worker';
+  | 'worker'
+  | 'zookeeper'
+  | 'service_discovery'
+  | 'service_mesh';
 
 export type ComponentCategory =
   | 'entry'
   | 'compute'
   | 'data'
   | 'async'
-  | 'storage';
+  | 'storage'
+  | 'coordination';
 
 export interface ComponentSpec {
   readonly kind: ComponentKind;

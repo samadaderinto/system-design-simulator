@@ -12,6 +12,7 @@ export const COMPONENT_CATEGORY_LABELS: Readonly<Record<ComponentCategory, strin
   data: 'Databases & Caching',
   async: 'Queues & Workers',
   storage: 'Storage & Search',
+  coordination: 'Coordination & Mesh',
 };
 
 export const COMPONENT_SPECS: Readonly<Record<ComponentKind, ComponentSpec>> = {
@@ -267,6 +268,60 @@ export const COMPONENT_SPECS: Readonly<Record<ComponentKind, ComponentSpec>> = {
     isAsync: false,
     isEntryPoint: false,
   },
+  zookeeper: {
+    kind: 'zookeeper',
+    displayName: 'ZooKeeper / etcd',
+    shortName: 'Coord',
+    category: 'coordination',
+    description: 'Consensus quorum for leader election, distributed locks, and cluster metadata.',
+    defaultReplicas: 3,
+    defaultRpsPerReplica: 15000,
+    defaultLatencyMs: 4,
+    defaultStorageGbPerReplica: 64,
+    defaultAvailabilityPct: 99.99,
+    defaultCacheHitRate: 0,
+    defaultCostPerReplicaUsd: 65,
+    canCache: false,
+    canStoreData: false,
+    isAsync: false,
+    isEntryPoint: false,
+  },
+  service_discovery: {
+    kind: 'service_discovery',
+    displayName: 'Service Discovery',
+    shortName: 'Discovery',
+    category: 'coordination',
+    description: 'Live service registry and health-check directory (Consul / CoreDNS / Cloud Map).',
+    defaultReplicas: 3,
+    defaultRpsPerReplica: 50000,
+    defaultLatencyMs: 2,
+    defaultStorageGbPerReplica: 16,
+    defaultAvailabilityPct: 99.99,
+    defaultCacheHitRate: 0.7,
+    defaultCostPerReplicaUsd: 40,
+    canCache: true,
+    canStoreData: false,
+    isAsync: false,
+    isEntryPoint: false,
+  },
+  service_mesh: {
+    kind: 'service_mesh',
+    displayName: 'Service Mesh',
+    shortName: 'Mesh',
+    category: 'coordination',
+    description: 'Sidecar proxy plane (Istio / Linkerd / Envoy) for mTLS, retries, and traffic shaping.',
+    defaultReplicas: 3,
+    defaultRpsPerReplica: 45000,
+    defaultLatencyMs: 3,
+    defaultStorageGbPerReplica: 0,
+    defaultAvailabilityPct: 99.99,
+    defaultCacheHitRate: 0,
+    defaultCostPerReplicaUsd: 55,
+    canCache: false,
+    canStoreData: false,
+    isAsync: false,
+    isEntryPoint: false,
+  },
 };
 
 export const COMPONENT_LIST: readonly ComponentSpec[] = Object.values(COMPONENT_SPECS);
@@ -306,6 +361,15 @@ export function createDefaultNodeConfig(kind: ComponentKind): NodeConfig {
   }
   if (kind === 'cdn') {
     return { ...base, toolId: 'cloudfront' };
+  }
+  if (kind === 'zookeeper') {
+    return { ...base, toolId: 'zookeeper_tool', patterns: ['raft_leader'] };
+  }
+  if (kind === 'service_discovery') {
+    return { ...base, toolId: 'consul' };
+  }
+  if (kind === 'service_mesh') {
+    return { ...base, toolId: 'istio', patterns: ['circuit_breaker'] };
   }
 
   return base;

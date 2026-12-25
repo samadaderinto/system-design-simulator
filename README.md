@@ -1,6 +1,6 @@
-# System Design Simulator
+# Strata
 
-Place architecture components on a whiteboard, wire connections, and simulate whether your design passes scale, data size, latency, availability, and topology requirements. Runs locally with auto-save — no account or internet connection required.
+Interactive system design whiteboard and simulation studio. Place architecture components, wire connections, model schemas, and simulate whether your design passes scale, data size, latency, availability, and topology requirements. Runs locally with auto-save — no account or internet connection required.
 
 [Download v0.1.0](https://github.com/samadaderinto/system-design-simulator/releases/tag/v0.1.0) · [Explore the presets](#explore-the-presets) · [Run a simulation](#run-a-simulation) · [Build from source](#build-from-source)
 

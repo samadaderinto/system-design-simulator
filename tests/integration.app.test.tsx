@@ -146,4 +146,20 @@ describe('System Design Simulator integration', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Open command palette' }));
     expect(screen.getByRole('dialog', { name: 'Command Palette' })).toBeInTheDocument();
   });
+
+  it('adds ZooKeeper, Service Discovery, and Service Mesh and swaps their tools', () => {
+    render(<App />);
+    fireEvent.click(screen.getByRole('button', { name: /ZooKeeper \/ etcd/i }));
+    const zkSelect = screen.getByLabelText('Technology / Tool');
+    fireEvent.change(zkSelect, { target: { value: 'etcd' } });
+    expect(screen.getByText('etcd', { selector: 'span' })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: /Service Discovery/i }));
+    expect(screen.getByText('HashiCorp Consul', { selector: 'span' })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: /Service Mesh/i }));
+    const meshSelect = screen.getByLabelText('Technology / Tool');
+    fireEvent.change(meshSelect, { target: { value: 'linkerd' } });
+    expect(screen.getByText('Linkerd', { selector: 'span' })).toBeInTheDocument();
+  });
 });

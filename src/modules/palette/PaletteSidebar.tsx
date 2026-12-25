@@ -27,6 +27,7 @@ const CLUSTER_KINDS: readonly ClusterKind[] = ['region', 'vpc', 'az', 'k8s_clust
 const CATEGORY_ORDER: readonly ComponentCategory[] = [
   'entry',
   'compute',
+  'coordination',
   'data',
   'async',
   'storage',

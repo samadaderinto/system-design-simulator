@@ -1,15 +1,18 @@
 import {
   Box,
   Cog,
+  Compass,
   Cpu,
   Database,
   Globe,
   HardDrive,
   Layers,
   ListOrdered,
+  Lock,
   Network,
   Route,
   Search,
+  Share2,
   ShieldAlert,
   Users,
   Zap,
@@ -93,6 +96,21 @@ export const COMPONENT_STYLES: Readonly<Record<ComponentKind, ComponentStyle>> =
     icon: Search,
     badgeBg: 'bg-fuchsia-100 dark:bg-fuchsia-950/70',
     iconColor: 'text-fuchsia-700 dark:text-fuchsia-300',
+  },
+  zookeeper: {
+    icon: Lock,
+    badgeBg: 'bg-amber-100 dark:bg-amber-950/70',
+    iconColor: 'text-amber-700 dark:text-amber-300',
+  },
+  service_discovery: {
+    icon: Compass,
+    badgeBg: 'bg-cyan-100 dark:bg-cyan-950/70',
+    iconColor: 'text-cyan-700 dark:text-cyan-300',
+  },
+  service_mesh: {
+    icon: Share2,
+    badgeBg: 'bg-emerald-100 dark:bg-emerald-950/70',
+    iconColor: 'text-emerald-700 dark:text-emerald-300',
   },
 };
 

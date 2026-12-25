@@ -21,7 +21,7 @@
     "test:watch": "vitest",
     "test:e2e": "node tests/e2e/simulator.e2e.mjs",
     "pack:mac": "npm run build && electron-builder --mac zip --arm64",
-    "install:mac": "npm run build && electron-builder --mac dir --arm64 && rm -rf '/Applications/System Design Simulator.app' && cp -R 'release/mac-arm64/System Design Simulator.app' '/Applications/System Design Simulator.app'",
+    "install:mac": "npm run build && electron-builder --mac dir --arm64 && rm -rf '/Applications/Strata.app' && cp -R 'release/mac-arm64/Strata.app' '/Applications/Strata.app'",
     "pack:win": "npm run build && electron-builder --win nsis --x64",
     "pack:linux": "npm run build && electron-builder --linux deb --x64"
   },
@@ -50,8 +50,8 @@
     "vitest": "^3.1.4"
   },
   "build": {
-    "appId": "com.samad.systemdesignsimulator",
-    "productName": "System Design Simulator",
+    "appId": "com.samad.strata",
+    "productName": "Strata",
     "directories": {
       "output": "release"
     },
@@ -71,7 +71,7 @@
         }
       ],
       "icon": "build/icon.png",
-      "artifactName": "System-Design-Simulator-${version}-mac-${arch}.${ext}"
+      "artifactName": "Strata-${version}-mac-${arch}.${ext}"
     },
     "win": {
       "target": [
@@ -83,11 +83,11 @@
         }
       ],
       "icon": "build/icon.png",
-      "artifactName": "System-Design-Simulator-Setup-${version}-${arch}.${ext}"
+      "artifactName": "Strata-Setup-${version}-${arch}.${ext}"
     },
     "nsis": {
       "createStartMenuShortcut": true,
-      "shortcutName": "System Design Simulator"
+      "shortcutName": "Strata"
     },
     "linux": {
       "target": [
@@ -102,7 +102,7 @@
       "icon": "build/icon.png",
       "maintainer": "Samad <samadaderinto@users.noreply.github.com>",
       "syncDesktopName": true,
-      "artifactName": "system-design-simulator_${version}_${arch}.${ext}"
+      "artifactName": "strata_${version}_${arch}.${ext}"
     }
   }
 }

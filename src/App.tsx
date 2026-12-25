@@ -692,8 +692,11 @@ export function App() {
         )}
 
         <div className="flex shrink-0 items-center gap-2 pr-2">
-          <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-indigo-600 text-xs font-bold text-white">
-            SD
+          <span
+            title="Strata"
+            className="flex h-7 w-7 items-center justify-center rounded-lg bg-gradient-to-br from-slate-900 to-teal-900 text-[11px] font-bold tracking-tight text-amber-300 ring-1 ring-emerald-500/40"
+          >
+            ST
           </span>
           <input
             type="text"

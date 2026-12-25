@@ -7,7 +7,7 @@ function createMainWindow(): BrowserWindow {
     height: 860,
     minWidth: 960,
     minHeight: 640,
-    title: 'System Design Simulator',
+    title: 'Strata',
     backgroundColor: '#020617',
     titleBarStyle: process.platform === 'darwin' ? 'hiddenInset' : 'default',
     webPreferences: {
