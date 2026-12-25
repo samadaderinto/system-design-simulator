@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useRef, useState, type ChangeEvent } from 'react';
 import {
+  Command,
   Download,
   Hand,
+  LayoutGrid,
   Link2,
   Minus,
   Moon,
@@ -12,6 +14,7 @@ import {
   Plus,
   Redo2,
   RotateCcw,
+  Sparkles,
   StickyNote,
   Sun,
   Trash2,
@@ -19,12 +22,16 @@ import {
   Upload,
   X,
 } from 'lucide-react';
+import { CommandPalette } from './components/CommandPalette';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { SaveStatusBadge } from './components/SaveStatusBadge';
+import { autoLayoutDiagram } from './engines/layoutEngine';
 import { runSimulation } from './engines/simulationEngine';
 import { InspectorSidebar } from './modules/inspector/InspectorSidebar';
 import { PaletteSidebar } from './modules/palette/PaletteSidebar';
+import { StudioDrawer, type StudioTab } from './modules/studio/StudioDrawer';
 import { WhiteboardCanvas } from './modules/whiteboard/WhiteboardCanvas';
+import type { InterviewScenario, TableSchema } from './shared/extendedTypes';
 import {
   exportDiagramJson,
   loadDiagramFromStorage,
@@ -89,6 +96,9 @@ export function App() {
 
   const [paletteOpen, setPaletteOpen] = useState<boolean>(() => getInitialSidebarOpen());
   const [inspectorOpen, setInspectorOpen] = useState<boolean>(() => getInitialSidebarOpen());
+  const [studioOpen, setStudioOpen] = useState<boolean>(false);
+  const [studioTab, setStudioTab] = useState<StudioTab>('schema');
+  const [commandOpen, setCommandOpen] = useState<boolean>(false);
 
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
   const [selectedEdgeId, setSelectedEdgeId] = useState<string | null>(null);
@@ -227,6 +237,12 @@ export function App() {
         target?.tagName === 'TEXTAREA' ||
         target?.tagName === 'SELECT' ||
         target?.isContentEditable;
+
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') {
+        event.preventDefault();
+        setCommandOpen((open) => !open);
+        return;
+      }
 
       if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'z') {
         if (isTyping) {
@@ -794,6 +810,41 @@ export function App() {
 
           <button
             type="button"
+            onClick={() => {
+              setStudioTab('schema');
+              setStudioOpen(true);
+            }}
+            aria-label="Open Studio"
+            className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 transition hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
+          >
+            <Sparkles className="h-3.5 w-3.5 text-indigo-500" />
+            <span className="hidden sm:inline">Studio</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              commitDiagram((prev) => ({ ...prev, nodes: autoLayoutDiagram(prev, 'LR') }));
+            }}
+            aria-label="Auto-layout"
+            title="Auto-layout left to right"
+            className="rounded-lg p-1.5 text-slate-600 transition hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800"
+          >
+            <LayoutGrid className="h-4 w-4" />
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setCommandOpen(true)}
+            aria-label="Open command palette"
+            title="Command Palette (⌘K)"
+            className="rounded-lg p-1.5 text-slate-600 transition hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800"
+          >
+            <Command className="h-4 w-4" />
+          </button>
+
+          <button
+            type="button"
             onClick={handleRunSimulation}
             className="inline-flex shrink-0 items-center gap-1.5 rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white shadow-xs transition hover:bg-indigo-500"
           >
@@ -958,6 +1009,64 @@ export function App() {
           onRunSimulation={handleRunSimulation}
         />
       </main>
+
+      <StudioDrawer
+        isOpen={studioOpen}
+        activeTab={studioTab}
+        diagram={diagram}
+        report={report}
+        onTabChange={setStudioTab}
+        onClose={() => setStudioOpen(false)}
+        onUpdateSchemas={(schemas: readonly TableSchema[]) => {
+          commitDiagram((prev) => ({ ...prev, schemas }));
+        }}
+        onApplyRequirements={handleUpdateRequirements}
+        onToggleKillNode={(nodeId: string) => {
+          commitDiagram((prev) => {
+            const cur = prev.killedNodeIds ?? [];
+            const next = cur.includes(nodeId) ? cur.filter((id) => id !== nodeId) : [...cur, nodeId];
+            return { ...prev, killedNodeIds: next };
+          });
+        }}
+        onToggleKillCluster={(clusterId: string) => {
+          commitDiagram((prev) => {
+            const cur = prev.killedClusterIds ?? [];
+            const next = cur.includes(clusterId) ? cur.filter((id) => id !== clusterId) : [...cur, clusterId];
+            return { ...prev, killedClusterIds: next };
+          });
+        }}
+        onLoadScenario={(scenario: InterviewScenario) => {
+          handleUpdateRequirements({
+            name: scenario.title,
+            targetReadRps: scenario.targetReadRps,
+            targetWriteRps: scenario.targetWriteRps,
+            totalDataSizeGb: scenario.totalDataSizeGb,
+            maxP95LatencyMs: scenario.maxP95LatencyMs,
+            minAvailabilityPct: scenario.minAvailabilityPct,
+            avgPayloadKb: scenario.avgPayloadKb,
+            requireAsyncWrite: scenario.requireAsyncWrite,
+            requireCdnForRead: scenario.requireCdnForRead,
+          });
+          setInspectorTab('requirements');
+          setInspectorOpen(true);
+        }}
+        onRunSimulation={handleRunSimulation}
+      />
+
+      <CommandPalette
+        isOpen={commandOpen}
+        onClose={() => setCommandOpen(false)}
+        onAddComponent={handleAddComponent}
+        onOpenStudio={(tab: StudioTab) => {
+          setStudioTab(tab);
+          setStudioOpen(true);
+        }}
+        onAutoLayout={() => {
+          commitDiagram((prev) => ({ ...prev, nodes: autoLayoutDiagram(prev, 'LR') }));
+        }}
+        onRunSimulation={handleRunSimulation}
+        onToggleTheme={() => setTheme((prev) => (prev === 'dark' ? 'light' : 'dark'))}
+      />
     </div>
   );
 }

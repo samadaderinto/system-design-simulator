@@ -127,4 +127,23 @@ describe('System Design Simulator integration', () => {
     fireEvent.click(patternBtn);
     expect(patternBtn).toHaveAttribute('aria-pressed', 'true');
   });
+
+  it('opens Studio drawer for DB Schema, Calculators, and Command Palette', () => {
+    render(<App />);
+    fireEvent.click(screen.getByRole('button', { name: 'Open Studio' }));
+    expect(screen.getByRole('dialog', { name: 'Architecture Studio' })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: '+ short_urls' }));
+    expect(screen.getByDisplayValue('short_urls')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Calculators & Polling' }));
+    expect(screen.getByText('Short Polling')).toBeInTheDocument();
+    expect(screen.getByText('SSE')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Close Studio' }));
+    expect(screen.queryByRole('dialog', { name: 'Architecture Studio' })).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Open command palette' }));
+    expect(screen.getByRole('dialog', { name: 'Command Palette' })).toBeInTheDocument();
+  });
 });

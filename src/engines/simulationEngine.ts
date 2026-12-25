@@ -679,6 +679,106 @@ export function runSimulation(
     affectedNodeIds: [],
   });
 
+  // 7. Concurrency, Race Conditions & Cache Risks
+  const raceConditionRisks: string[] = [];
+  const multiReplicaWriters = nodes.filter(
+    (n) => (n.kind === 'service' || n.kind === 'worker') && n.config.replicas > 1,
+  );
+  const dbNodes = nodes.filter((n) => COMPONENT_SPECS[n.kind].canStoreData);
+  const hasLockOrIdempotency = nodes.some(
+    (n) =>
+      (n.config.patterns ?? []).includes('idempotency_keys') ||
+      (n.config.lockingStrategy !== undefined && n.config.lockingStrategy !== 'none'),
+  );
+  if (req.requireIdempotency && !hasLockOrIdempotency) {
+    raceConditionRisks.push('Idempotency keys or locking strategy required for concurrent writes.');
+  } else if (multiReplicaWriters.length > 0 && dbNodes.length > 0 && peakWriteRps >= 2000 && !hasLockOrIdempotency) {
+    raceConditionRisks.push(
+      'Multiple stateless replicas write concurrently without idempotency keys or optimistic/pessimistic locks.',
+    );
+  }
+
+  const cacheRisks: string[] = [];
+  const cacheNodes = nodes.filter((n) => n.kind === 'cache');
+  if (cacheNodes.length > 0 && dbNodes.length > 0 && !nodes.some((n) => (n.config.patterns ?? []).includes('bloom_filter'))) {
+    if (peakReadRps >= 20000) {
+      cacheRisks.push('Cache penetration / stampede risk at high read QPS without Bloom Filter or singleflight mutex.');
+    }
+  }
+
+  if (raceConditionRisks.length > 0 || req.requireIdempotency) {
+    checks.push({
+      id: 'check-concurrency',
+      category: 'concurrency',
+      title: 'Concurrency & Race Conditions',
+      status: req.requireIdempotency && !hasLockOrIdempotency ? 'fail' : raceConditionRisks.length > 0 ? 'warn' : 'pass',
+      targetLabel: req.requireIdempotency ? 'Protected writes' : 'Low contention',
+      actualLabel: raceConditionRisks.length === 0 ? 'Safe' : `${raceConditionRisks.length} risk`,
+      detail:
+        raceConditionRisks.length === 0
+          ? 'Idempotency keys or locking strategies protect concurrent writes.'
+          : raceConditionRisks.join(' '),
+      recommendation: 'Enable Idempotency Keys, optimistic locking (version col), or distributed locks on write paths.',
+      affectedNodeIds: multiReplicaWriters.map((n) => n.id),
+    });
+  }
+
+  // 8. Chaos / Fault Injection
+  const killedIds = diagram.killedNodeIds ?? [];
+  const killedClusterIds = diagram.killedClusterIds ?? [];
+  if (killedIds.length > 0 || killedClusterIds.length > 0) {
+    const affectedKilled = nodes.filter((n) => killedIds.includes(n.id));
+    checks.push({
+      id: 'check-chaos',
+      category: 'chaos',
+      title: 'Chaos / Fault Injection',
+      status: affectedKilled.some((n) => n.config.replicas <= 1) ? 'fail' : 'warn',
+      targetLabel: 'Graceful degradation',
+      actualLabel: `${killedIds.length} node(s), ${killedClusterIds.length} zone(s) faulted`,
+      detail:
+        affectedKilled.length > 0
+          ? `Fault injected on: ${affectedKilled.map((n) => n.label).join(', ')}. Verify failover & circuit breakers.`
+          : `${killedClusterIds.length} zone(s) marked down for failover simulation.`,
+      recommendation: 'Add Circuit Breaker & Retry, multi-AZ replicas, and graceful fallback paths.',
+      affectedNodeIds: killedIds,
+    });
+  }
+
+  // 9. Cost ceiling check (if configured)
+  if (req.maxMonthlyCostUsd !== undefined && req.maxMonthlyCostUsd > 0) {
+    const overBudget = estimatedMonthlyCostUsd > req.maxMonthlyCostUsd;
+    checks.push({
+      id: 'check-cost',
+      category: 'cost',
+      title: 'Monthly Cost Budget',
+      status: overBudget ? 'fail' : 'pass',
+      targetLabel: `<= $${Math.round(req.maxMonthlyCostUsd).toLocaleString('en-US')}/mo`,
+      actualLabel: `$${Math.round(estimatedMonthlyCostUsd).toLocaleString('en-US')}/mo`,
+      detail: overBudget
+        ? `Estimated bill exceeds target budget by $${Math.round(estimatedMonthlyCostUsd - req.maxMonthlyCostUsd).toLocaleString('en-US')}/mo.`
+        : 'Architecture stays within the target monthly cloud budget.',
+      recommendation: 'Right-size replicas, pick higher-RPS runtimes (Go/Rust), or increase cache hit rates.',
+      affectedNodeIds: [],
+    });
+  }
+
+  const estimatedP50LatencyMs = Math.round(critical.latencyMs * 0.78);
+  const estimatedP99LatencyMs = Math.round(critical.latencyMs * 1.65);
+  const hasSql = nodes.some((n) => n.kind === 'database_sql');
+  const hasNoSql = nodes.some((n) => n.kind === 'database_nosql');
+  const hasRaft = nodes.some((n) => (n.config.patterns ?? []).includes('raft_leader'));
+  const capClassification = hasRaft || (hasSql && !hasNoSql)
+    ? 'CP (Consistency + Partition Tolerance)'
+    : hasNoSql
+      ? 'AP (Availability + Partition Tolerance)'
+      : 'Stateless / Balanced';
+
+  const maxUtil = nodeMetrics.reduce((max, m) => Math.max(max, m.utilizationPct), 0);
+  const saturationPct = Number(Math.min(100, maxUtil).toFixed(1));
+  const errorRatePct = Number(
+    (overloadedNodes.length > 0 ? Math.min(25, (maxUtil - 95) * 0.4 + 1) : killedIds.length > 0 ? 2.5 : 0.01).toFixed(2),
+  );
+
   const passedCount = checks.filter((c) => c.status === 'pass').length;
   const warnedCount = checks.filter((c) => c.status === 'warn').length;
   const failedCount = checks.filter((c) => c.status === 'fail').length;
@@ -703,10 +803,17 @@ export function runSimulation(
     effectiveReadRps: peakReadRps,
     effectiveWriteRps: peakWriteRps,
     totalStorageCapacityGb,
+    estimatedP50LatencyMs,
     estimatedP95LatencyMs,
+    estimatedP99LatencyMs,
     estimatedAvailabilityPct,
     estimatedBandwidthMbps,
     estimatedMonthlyCostUsd,
+    capClassification,
+    errorRatePct,
+    saturationPct,
+    raceConditionRisks,
+    cacheRisks,
     singlePointOfFailureIds,
     criticalPathNodeIds: critical.pathIds,
     checks,

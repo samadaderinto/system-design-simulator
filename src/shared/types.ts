@@ -1,3 +1,16 @@
+import type {
+  AuthMode,
+  BackpressureStrategy,
+  CacheStrategy,
+  ConsistencyMode,
+  DeliveryGuarantee,
+  EvictionPolicy,
+  LockingStrategy,
+  ReplicationMode,
+  StorageEngine,
+  TableSchema,
+} from './extendedTypes';
+
 export type ThemeMode = 'light' | 'dark';
 
 export type ComponentKind =
@@ -103,6 +116,20 @@ export interface NodeConfig {
   readonly loadBalancingAlgorithm?: LoadBalancingAlgorithm;
   readonly runtime?: ServiceRuntime;
   readonly patterns?: readonly DistributedPattern[];
+  readonly cacheStrategy?: CacheStrategy;
+  readonly evictionPolicy?: EvictionPolicy;
+  readonly deliveryGuarantee?: DeliveryGuarantee;
+  readonly backpressure?: BackpressureStrategy;
+  readonly replicationMode?: ReplicationMode;
+  readonly storageEngine?: StorageEngine;
+  readonly lockingStrategy?: LockingStrategy;
+  readonly consistencyMode?: ConsistencyMode;
+  readonly authMode?: AuthMode;
+  readonly encryptionAtRest?: boolean;
+  readonly dataResidency?: string;
+  readonly tag?: string;
+  readonly tradeOffNote?: string;
+  readonly runbook?: string;
 }
 
 export interface ArchitectureNode {
@@ -114,7 +141,21 @@ export interface ArchitectureNode {
   readonly config: NodeConfig;
 }
 
-export type EdgeProtocol = 'HTTPS' | 'gRPC' | 'TCP' | 'Async Queue' | 'Read Replica';
+export type EdgeProtocol =
+  | 'HTTPS'
+  | 'gRPC'
+  | 'gRPC Stream'
+  | 'TCP'
+  | 'Short Polling'
+  | 'Long Polling'
+  | 'SSE'
+  | 'WebSocket'
+  | 'WebRTC'
+  | 'GraphQL Sub'
+  | 'Webhook'
+  | 'CDC (Debezium)'
+  | 'Async Queue'
+  | 'Read Replica';
 
 export interface ConnectionEdge {
   readonly id: string;
@@ -139,6 +180,9 @@ export interface DiagramState {
   readonly edges: readonly ConnectionEdge[];
   readonly notes: readonly CanvasNote[];
   readonly clusters?: readonly ClusterZone[];
+  readonly schemas?: readonly TableSchema[];
+  readonly killedNodeIds?: readonly string[];
+  readonly killedClusterIds?: readonly string[];
   readonly requirements: SystemRequirements;
 }
 
@@ -153,6 +197,9 @@ export interface SystemRequirements {
   readonly peakMultiplier: number;
   readonly requireAsyncWrite: boolean;
   readonly requireCdnForRead: boolean;
+  readonly maxMonthlyCostUsd?: number;
+  readonly requireIdempotency?: boolean;
+  readonly requireEncryption?: boolean;
 }
 
 export type CheckStatus = 'pass' | 'warn' | 'fail';
@@ -163,7 +210,10 @@ export type CheckCategory =
   | 'latency'
   | 'availability'
   | 'topology'
-  | 'bandwidth';
+  | 'bandwidth'
+  | 'concurrency'
+  | 'cost'
+  | 'chaos';
 
 export interface RequirementCheck {
   readonly id: string;
@@ -205,10 +255,17 @@ export interface SimulationReport {
   readonly effectiveReadRps: number;
   readonly effectiveWriteRps: number;
   readonly totalStorageCapacityGb: number;
+  readonly estimatedP50LatencyMs?: number;
   readonly estimatedP95LatencyMs: number;
+  readonly estimatedP99LatencyMs?: number;
   readonly estimatedAvailabilityPct: number;
   readonly estimatedBandwidthMbps: number;
   readonly estimatedMonthlyCostUsd: number;
+  readonly capClassification?: string;
+  readonly errorRatePct?: number;
+  readonly saturationPct?: number;
+  readonly raceConditionRisks?: readonly string[];
+  readonly cacheRisks?: readonly string[];
   readonly singlePointOfFailureIds: readonly string[];
   readonly criticalPathNodeIds: readonly string[];
   readonly checks: readonly RequirementCheck[];
