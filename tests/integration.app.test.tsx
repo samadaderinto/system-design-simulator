@@ -1,0 +1,84 @@
+import { beforeEach, describe, expect, it } from 'vitest';
+import { fireEvent, render, screen } from '@testing-library/react';
+import { App } from '../src/App';
+
+describe('System Design Simulator integration', () => {
+  beforeEach(() => {
+    window.localStorage.clear();
+    document.documentElement.classList.remove('dark');
+    Object.defineProperty(window, 'innerWidth', {
+      writable: true,
+      configurable: true,
+      value: 1280,
+    });
+  });
+
+  it('starts with a clean empty whiteboard and no pre-filled nodes', () => {
+    render(<App />);
+    expect(screen.getByText('Start with a clean whiteboard')).toBeInTheDocument();
+    expect(screen.queryByTestId(/^canvas-node-/)).not.toBeInTheDocument();
+  });
+
+  it('loads a starter preset, runs simulation, and displays pass/fail checks', () => {
+    render(<App />);
+    fireEvent.click(screen.getByRole('button', { name: 'Try URL Shortener' }));
+    expect(screen.getAllByTestId(/^canvas-node-/).length).toBeGreaterThanOrEqual(4);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Simulate' }));
+    expect(screen.getByTestId('simulation-summary')).toBeInTheDocument();
+    expect(screen.getByTestId('check-scale')).toBeInTheDocument();
+    expect(screen.getByTestId('check-storage')).toBeInTheDocument();
+    expect(screen.getByTestId('check-latency')).toBeInTheDocument();
+    expect(screen.getByTestId('check-availability')).toBeInTheDocument();
+  });
+
+  it('closes and reopens both sidebars while preserving the diagram', () => {
+    render(<App />);
+    fireEvent.click(screen.getByRole('button', { name: 'Try URL Shortener' }));
+    const initialNodeCount = screen.getAllByTestId(/^canvas-node-/).length;
+
+    fireEvent.click(screen.getByRole('button', { name: 'Close components sidebar' }));
+    expect(screen.queryByLabelText('Component Palette')).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Close inspector sidebar' }));
+    expect(screen.queryByLabelText('Inspector and Simulation Panel')).not.toBeInTheDocument();
+
+    expect(screen.getAllByTestId(/^canvas-node-/)).toHaveLength(initialNodeCount);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Open components sidebar' }));
+    expect(screen.getByLabelText('Component Palette')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Open inspector sidebar' }));
+    expect(screen.getByLabelText('Inspector and Simulation Panel')).toBeInTheDocument();
+  });
+
+  it('supports in-place renaming of a node on double-click and undo/redo', () => {
+    render(<App />);
+    fireEvent.click(screen.getByRole('button', { name: /App Service/i }));
+    const labelButton = screen.getByRole('button', { name: 'App Service' });
+    fireEvent.doubleClick(labelButton);
+
+    const input = screen.getByLabelText('Node label editor');
+    fireEvent.change(input, { target: { value: 'Billing API' } });
+    fireEvent.keyDown(input, { key: 'Enter' });
+
+    expect(screen.getByRole('button', { name: 'Billing API' })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Undo' }));
+    expect(screen.getByRole('button', { name: 'App Service' })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Redo' }));
+    expect(screen.getByRole('button', { name: 'Billing API' })).toBeInTheDocument();
+  });
+
+  it('toggles dark and light mode classes on the root element', () => {
+    render(<App />);
+    const toggle = screen.getByRole('button', { name: /Switch to dark mode/i });
+    fireEvent.click(toggle);
+    expect(document.documentElement.classList.contains('dark')).toBe(true);
+
+    const lightToggle = screen.getByRole('button', { name: /Switch to light mode/i });
+    fireEvent.click(lightToggle);
+    expect(document.documentElement.classList.contains('dark')).toBe(false);
+  });
+});

@@ -1,0 +1,877 @@
+import { useCallback, useEffect, useRef, useState, type ChangeEvent } from 'react';
+import {
+  Download,
+  Hand,
+  Link2,
+  Minus,
+  Moon,
+  MousePointer2,
+  PanelLeft,
+  PanelRight,
+  Play,
+  Plus,
+  Redo2,
+  RotateCcw,
+  StickyNote,
+  Sun,
+  Trash2,
+  Undo2,
+  Upload,
+  X,
+} from 'lucide-react';
+import { ErrorBoundary } from './components/ErrorBoundary';
+import { SaveStatusBadge } from './components/SaveStatusBadge';
+import { runSimulation } from './engines/simulationEngine';
+import { InspectorSidebar } from './modules/inspector/InspectorSidebar';
+import { PaletteSidebar } from './modules/palette/PaletteSidebar';
+import { WhiteboardCanvas } from './modules/whiteboard/WhiteboardCanvas';
+import {
+  exportDiagramJson,
+  loadDiagramFromStorage,
+  loadThemeFromStorage,
+  parseDiagramJson,
+  saveDiagramToStorage,
+  saveThemeToStorage,
+} from './services/storage';
+import { createNode } from './shared/catalog';
+import { createEmptyDiagram } from './shared/presets';
+import type { AppError } from './shared/result';
+import {
+  transitionSaveState,
+  transitionSimulationState,
+  type CanvasToolMode,
+  type SaveState,
+  type SimulationState,
+  type WorkspaceTab,
+} from './shared/stateMachines';
+import type {
+  ChallengePreset,
+  ComponentKind,
+  ConnectionEdge,
+  DiagramState,
+  NodeConfig,
+  SystemRequirements,
+  ThemeMode,
+} from './shared/types';
+
+function makeId(prefix: string): string {
+  return `${prefix}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
+}
+
+function getInitialSidebarOpen(): boolean {
+  if (typeof window === 'undefined') {
+    return true;
+  }
+  return window.innerWidth >= 768;
+}
+
+export function App() {
+  const [theme, setTheme] = useState<ThemeMode>(() => loadThemeFromStorage());
+  const [diagram, setDiagram] = useState<DiagramState>(() => {
+    const loaded = loadDiagramFromStorage();
+    return loaded.ok ? loaded.value : createEmptyDiagram();
+  });
+  const [bannerError, setBannerError] = useState<AppError | null>(() => {
+    const loaded = loadDiagramFromStorage();
+    return loaded.ok ? null : loaded.error;
+  });
+
+  const [past, setPast] = useState<readonly DiagramState[]>([]);
+  const [future, setFuture] = useState<readonly DiagramState[]>([]);
+
+  const [saveState, setSaveState] = useState<SaveState>({ kind: 'idle' });
+  const [simState, setSimState] = useState<SimulationState>({ kind: 'idle' });
+  const [toolMode, setToolMode] = useState<CanvasToolMode>('select');
+  const [inspectorTab, setInspectorTab] = useState<WorkspaceTab>('whiteboard');
+
+  const [paletteOpen, setPaletteOpen] = useState<boolean>(() => getInitialSidebarOpen());
+  const [inspectorOpen, setInspectorOpen] = useState<boolean>(() => getInitialSidebarOpen());
+
+  const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
+  const [selectedEdgeId, setSelectedEdgeId] = useState<string | null>(null);
+  const [connectSourceId, setConnectSourceId] = useState<string | null>(null);
+
+  const [zoom, setZoom] = useState<number>(1);
+  const [pan, setPan] = useState<{ readonly x: number; readonly y: number }>({ x: 0, y: 0 });
+
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const saveTimerRef = useRef<number | null>(null);
+  const hasHydratedRef = useRef<boolean>(false);
+  const moveStartSnapshotRef = useRef<DiagramState | null>(null);
+
+  const report = simState.kind === 'completed' ? simState.report : null;
+
+  // Apply light/dark theme class to <html>
+  useEffect(() => {
+    const root = document.documentElement;
+    if (theme === 'dark') {
+      root.classList.add('dark');
+    } else {
+      root.classList.remove('dark');
+    }
+    saveThemeToStorage(theme);
+  }, [theme]);
+
+  // Debounced auto-save controller driven by explicit SaveState machine
+  useEffect(() => {
+    if (!hasHydratedRef.current) {
+      hasHydratedRef.current = true;
+      return;
+    }
+
+    setSaveState((prev) => {
+      const next = transitionSaveState(prev, { type: 'MARK_DIRTY', nowMs: Date.now() });
+      return next.ok ? next.value : prev;
+    });
+
+    if (saveTimerRef.current !== null) {
+      window.clearTimeout(saveTimerRef.current);
+    }
+
+    saveTimerRef.current = window.setTimeout(() => {
+      setSaveState((prev) => {
+        const start = transitionSaveState(prev, { type: 'START_SAVE', nowMs: Date.now() });
+        if (!start.ok) {
+          return prev;
+        }
+        const saved = saveDiagramToStorage(diagram);
+        const done = saved.ok
+          ? transitionSaveState(start.value, { type: 'SAVE_SUCCEEDED', nowMs: Date.now() })
+          : transitionSaveState(start.value, { type: 'SAVE_FAILED', error: saved.error });
+        if (!saved.ok) {
+          setBannerError(saved.error);
+        }
+        return done.ok ? done.value : start.value;
+      });
+    }, 350);
+
+    return () => {
+      if (saveTimerRef.current !== null) {
+        window.clearTimeout(saveTimerRef.current);
+      }
+    };
+  }, [diagram]);
+
+  const commitDiagram = useCallback(
+    (updater: (prev: DiagramState) => DiagramState): void => {
+      setDiagram((prev) => {
+        const next = updater(prev);
+        if (next === prev) {
+          return prev;
+        }
+        setPast((h) => [...h.slice(-49), prev]);
+        setFuture([]);
+        return next;
+      });
+    },
+    [],
+  );
+
+  const handleUndo = useCallback((): void => {
+    setPast((prevPast) => {
+      const previous = prevPast[prevPast.length - 1];
+      if (!previous) {
+        return prevPast;
+      }
+      setFuture((prevFuture) => [diagram, ...prevFuture.slice(0, 49)]);
+      setDiagram(previous);
+      return prevPast.slice(0, -1);
+    });
+  }, [diagram]);
+
+  const handleRedo = useCallback((): void => {
+    setFuture((prevFuture) => {
+      const next = prevFuture[0];
+      if (!next) {
+        return prevFuture;
+      }
+      setPast((prevPast) => [...prevPast.slice(-49), diagram]);
+      setDiagram(next);
+      return prevFuture.slice(1);
+    });
+  }, [diagram]);
+
+  const handleDeleteNode = useCallback(
+    (nodeId: string): void => {
+      commitDiagram((prev) => ({
+        ...prev,
+        nodes: prev.nodes.filter((n) => n.id !== nodeId),
+        edges: prev.edges.filter((e) => e.sourceId !== nodeId && e.targetId !== nodeId),
+      }));
+      setSelectedNodeId((id) => (id === nodeId ? null : id));
+      setConnectSourceId((id) => (id === nodeId ? null : id));
+    },
+    [commitDiagram],
+  );
+
+  const handleDeleteEdge = useCallback(
+    (edgeId: string): void => {
+      commitDiagram((prev) => ({
+        ...prev,
+        edges: prev.edges.filter((e) => e.id !== edgeId),
+      }));
+      setSelectedEdgeId((id) => (id === edgeId ? null : id));
+    },
+    [commitDiagram],
+  );
+
+  // Global keyboard shortcuts
+  useEffect(() => {
+    const handleKeyDown = (event: KeyboardEvent): void => {
+      const target = event.target as HTMLElement | null;
+      const isTyping =
+        target?.tagName === 'INPUT' ||
+        target?.tagName === 'TEXTAREA' ||
+        target?.tagName === 'SELECT' ||
+        target?.isContentEditable;
+
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'z') {
+        if (isTyping) {
+          return;
+        }
+        event.preventDefault();
+        if (event.shiftKey) {
+          handleRedo();
+        } else {
+          handleUndo();
+        }
+        return;
+      }
+
+      if (isTyping) {
+        return;
+      }
+
+      switch (event.key.toLowerCase()) {
+        case 'v':
+          setToolMode('select');
+          break;
+        case 'c':
+          setToolMode('connect');
+          break;
+        case 't':
+          setToolMode('text');
+          break;
+        case 'escape':
+          setConnectSourceId(null);
+          setToolMode('select');
+          break;
+        case 'delete':
+        case 'backspace':
+          if (selectedNodeId) {
+            event.preventDefault();
+            handleDeleteNode(selectedNodeId);
+          } else if (selectedEdgeId) {
+            event.preventDefault();
+            handleDeleteEdge(selectedEdgeId);
+          }
+          break;
+      }
+    };
+
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [handleDeleteEdge, handleDeleteNode, handleRedo, handleUndo, selectedEdgeId, selectedNodeId]);
+
+  const handleAddComponent = useCallback(
+    (kind: ComponentKind): void => {
+      const id = makeId('node');
+      const offset = (diagram.nodes.length % 8) * 32;
+      const x = Math.round((-pan.x + 120 + offset) / zoom);
+      const y = Math.round((-pan.y + 120 + offset) / zoom);
+      const newNode = createNode(id, kind, x, y);
+      commitDiagram((prev) => ({ ...prev, nodes: [...prev.nodes, newNode] }));
+      setSelectedNodeId(id);
+      setSelectedEdgeId(null);
+      setInspectorTab('whiteboard');
+      if (window.innerWidth < 768) {
+        setPaletteOpen(false);
+      }
+    },
+    [commitDiagram, diagram.nodes.length, pan.x, pan.y, zoom],
+  );
+
+  const handleMoveNode = useCallback(
+    (nodeId: string, x: number, y: number, commitHistory: boolean): void => {
+      if (!commitHistory) {
+        setDiagram((prev) => {
+          if (!moveStartSnapshotRef.current) {
+            moveStartSnapshotRef.current = prev;
+          }
+          return {
+            ...prev,
+            nodes: prev.nodes.map((n) => (n.id === nodeId ? { ...n, x, y } : n)),
+          };
+        });
+        return;
+      }
+
+      const snapshot = moveStartSnapshotRef.current;
+      moveStartSnapshotRef.current = null;
+      if (snapshot) {
+        setPast((h) => [...h.slice(-49), snapshot]);
+        setFuture([]);
+      }
+      setDiagram((prev) => ({
+        ...prev,
+        nodes: prev.nodes.map((n) => (n.id === nodeId ? { ...n, x, y } : n)),
+      }));
+    },
+    [],
+  );
+
+  const handleMoveNote = useCallback(
+    (noteId: string, x: number, y: number, commitHistory: boolean): void => {
+      if (!commitHistory) {
+        setDiagram((prev) => {
+          if (!moveStartSnapshotRef.current) {
+            moveStartSnapshotRef.current = prev;
+          }
+          return {
+            ...prev,
+            notes: prev.notes.map((n) => (n.id === noteId ? { ...n, x, y } : n)),
+          };
+        });
+        return;
+      }
+      const snapshot = moveStartSnapshotRef.current;
+      moveStartSnapshotRef.current = null;
+      if (snapshot) {
+        setPast((h) => [...h.slice(-49), snapshot]);
+        setFuture([]);
+      }
+      setDiagram((prev) => ({
+        ...prev,
+        notes: prev.notes.map((n) => (n.id === noteId ? { ...n, x, y } : n)),
+      }));
+    },
+    [],
+  );
+
+  const handleRenameNode = useCallback(
+    (nodeId: string, label: string): void => {
+      commitDiagram((prev) => ({
+        ...prev,
+        nodes: prev.nodes.map((n) => (n.id === nodeId ? { ...n, label } : n)),
+      }));
+    },
+    [commitDiagram],
+  );
+
+  const handleUpdateNodeConfig = useCallback(
+    (nodeId: string, patch: Partial<NodeConfig>): void => {
+      commitDiagram((prev) => ({
+        ...prev,
+        nodes: prev.nodes.map((n) =>
+          n.id === nodeId ? { ...n, config: { ...n.config, ...patch } } : n,
+        ),
+      }));
+    },
+    [commitDiagram],
+  );
+
+  const handleCompleteConnect = useCallback(
+    (targetId: string): void => {
+      if (!connectSourceId || connectSourceId === targetId) {
+        setConnectSourceId(null);
+        return;
+      }
+      const exists = diagram.edges.some(
+        (e) => e.sourceId === connectSourceId && e.targetId === targetId,
+      );
+      if (!exists) {
+        const targetNode = diagram.nodes.find((n) => n.id === targetId);
+        const protocol = targetNode?.kind === 'message_queue' ? 'Async Queue' : 'HTTPS';
+        const newEdge: ConnectionEdge = {
+          id: makeId('edge'),
+          sourceId: connectSourceId,
+          targetId,
+          label: protocol,
+          protocol,
+        };
+        commitDiagram((prev) => ({ ...prev, edges: [...prev.edges, newEdge] }));
+        setSelectedEdgeId(newEdge.id);
+        setSelectedNodeId(null);
+      }
+      setConnectSourceId(null);
+    },
+    [commitDiagram, connectSourceId, diagram.edges, diagram.nodes],
+  );
+
+  const handleUpdateEdge = useCallback(
+    (edgeId: string, patch: Partial<Pick<ConnectionEdge, 'label' | 'protocol'>>): void => {
+      commitDiagram((prev) => ({
+        ...prev,
+        edges: prev.edges.map((e) => (e.id === edgeId ? { ...e, ...patch } : e)),
+      }));
+    },
+    [commitDiagram],
+  );
+
+  const handleAddNoteAt = useCallback(
+    (x: number, y: number): string => {
+      const id = makeId('note');
+      commitDiagram((prev) => ({
+        ...prev,
+        notes: [...prev.notes, { id, text: '', x, y }],
+      }));
+      setToolMode('select');
+      return id;
+    },
+    [commitDiagram],
+  );
+
+  const handleUpdateNote = useCallback((noteId: string, text: string): void => {
+    setDiagram((prev) => ({
+      ...prev,
+      notes: prev.notes.map((n) => (n.id === noteId ? { ...n, text } : n)),
+    }));
+  }, []);
+
+  const handleDeleteNote = useCallback(
+    (noteId: string): void => {
+      commitDiagram((prev) => ({
+        ...prev,
+        notes: prev.notes.filter((n) => n.id !== noteId),
+      }));
+    },
+    [commitDiagram],
+  );
+
+  const handleUpdateRequirements = useCallback(
+    (patch: Partial<SystemRequirements>): void => {
+      commitDiagram((prev) => ({
+        ...prev,
+        requirements: { ...prev.requirements, ...patch },
+      }));
+    },
+    [commitDiagram],
+  );
+
+  const handleLoadPreset = useCallback(
+    (preset: ChallengePreset, includeStarterNodes: boolean): void => {
+      commitDiagram(() => ({
+        version: 1,
+        title: preset.title,
+        activeChallengeId: preset.id,
+        nodes: includeStarterNodes ? preset.starterNodes : [],
+        edges: includeStarterNodes ? preset.starterEdges : [],
+        notes: [],
+        requirements: preset.requirements,
+      }));
+      setSelectedNodeId(null);
+      setSelectedEdgeId(null);
+      setConnectSourceId(null);
+      setSimState({ kind: 'idle' });
+      setBannerError(null);
+      setPan({ x: 0, y: 0 });
+      setZoom(1);
+      setInspectorTab('requirements');
+      if (window.innerWidth < 768) {
+        setPaletteOpen(false);
+      }
+    },
+    [commitDiagram],
+  );
+
+  const handleClearCanvas = useCallback((): void => {
+    commitDiagram(() => createEmptyDiagram());
+    setSelectedNodeId(null);
+    setSelectedEdgeId(null);
+    setConnectSourceId(null);
+    setSimState({ kind: 'idle' });
+    setBannerError(null);
+    setPan({ x: 0, y: 0 });
+    setZoom(1);
+  }, [commitDiagram]);
+
+  const handleRunSimulation = useCallback((): void => {
+    const validating = transitionSimulationState(simState, { type: 'BEGIN_VALIDATION' });
+    if (!validating.ok) {
+      return;
+    }
+    setSimState(validating.value);
+    const result = runSimulation(diagram);
+    if (!result.ok) {
+      const failed = transitionSimulationState(validating.value, {
+        type: 'SIMULATION_FAILED',
+        error: result.error,
+      });
+      if (failed.ok) {
+        setSimState(failed.value);
+      }
+      setBannerError(result.error);
+      return;
+    }
+
+    const running = transitionSimulationState(validating.value, {
+      type: 'VALIDATION_PASSED',
+      nowMs: Date.now(),
+    });
+    const completed = running.ok
+      ? transitionSimulationState(running.value, {
+          type: 'SIMULATION_COMPLETED',
+          report: result.value,
+        })
+      : transitionSimulationState(validating.value, {
+          type: 'SIMULATION_COMPLETED',
+          report: result.value,
+        });
+
+    if (completed.ok) {
+      setSimState(completed.value);
+    }
+    setBannerError(null);
+    setInspectorTab('report');
+    setInspectorOpen(true);
+  }, [diagram, simState]);
+
+  const handleExport = useCallback((): void => {
+    const json = exportDiagramJson(diagram);
+    const blob = new Blob([json], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const anchor = document.createElement('a');
+    anchor.href = url;
+    anchor.download = `${(diagram.title || 'system-design').toLowerCase().replace(/\s+/g, '-')}.json`;
+    anchor.click();
+    URL.revokeObjectURL(url);
+  }, [diagram]);
+
+  const handleImportFile = useCallback(
+    async (event: ChangeEvent<HTMLInputElement>): Promise<void> => {
+      const file = event.target.files?.[0];
+      event.target.value = '';
+      if (!file) {
+        return;
+      }
+      try {
+        const raw = await file.text();
+        const parsed = parseDiagramJson(raw);
+        if (!parsed.ok) {
+          setBannerError(parsed.error);
+          return;
+        }
+        commitDiagram(() => parsed.value);
+        setSimState({ kind: 'idle' });
+        setBannerError(null);
+        setSelectedNodeId(null);
+        setSelectedEdgeId(null);
+      } catch (cause: unknown) {
+        setBannerError({
+          code: 'IMPORT_PARSE_ERROR',
+          message: 'Failed to read imported file.',
+          cause,
+        });
+      }
+    },
+    [commitDiagram],
+  );
+
+  const selectedNode = diagram.nodes.find((n) => n.id === selectedNodeId) ?? null;
+  const selectedEdge = diagram.edges.find((e) => e.id === selectedEdgeId) ?? null;
+
+  const toolButtonClass = (active: boolean): string =>
+    `inline-flex shrink-0 items-center gap-1 rounded-lg px-2 py-1.5 text-xs font-medium transition ${
+      active
+        ? 'bg-indigo-100 text-indigo-800 dark:bg-indigo-950/80 dark:text-indigo-200'
+        : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900 dark:text-slate-300 dark:hover:bg-slate-800 dark:hover:text-slate-100'
+    }`;
+
+  return (
+    <div className="flex h-full w-full flex-col overflow-hidden bg-slate-50 text-slate-900 dark:bg-slate-950 dark:text-slate-100">
+      {/* Top Toolbar (horizontally scrollable on phones, wrapped on md+) */}
+      <header className="z-20 flex shrink-0 items-center gap-2 overflow-x-auto border-b border-slate-200 bg-white px-3 py-2 flex-nowrap md:flex-wrap dark:border-slate-800 dark:bg-slate-900">
+        {!paletteOpen && (
+          <button
+            type="button"
+            onClick={() => setPaletteOpen(true)}
+            aria-label="Open components sidebar"
+            className={toolButtonClass(false)}
+          >
+            <PanelLeft className="h-4 w-4" />
+            <span className="hidden sm:inline">Palette</span>
+          </button>
+        )}
+
+        <div className="flex shrink-0 items-center gap-2 pr-2">
+          <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-indigo-600 text-xs font-bold text-white">
+            SD
+          </span>
+          <input
+            type="text"
+            value={diagram.title}
+            placeholder="Untitled design"
+            aria-label="Diagram title"
+            onChange={(e) => setDiagram((prev) => ({ ...prev, title: e.target.value }))}
+            className="w-32 rounded-md border border-transparent bg-transparent px-1.5 py-0.5 text-sm font-semibold text-slate-900 placeholder:text-slate-400 hover:border-slate-200 focus:border-indigo-400 focus:bg-white focus:outline-none sm:w-44 dark:text-slate-100 dark:placeholder:text-slate-500 dark:hover:border-slate-700 dark:focus:bg-slate-800"
+          />
+        </div>
+
+        <div className="h-5 w-px shrink-0 bg-slate-200 dark:bg-slate-700" />
+
+        {/* Canvas Tools */}
+        <div className="flex shrink-0 items-center gap-1">
+          <button
+            type="button"
+            onClick={() => setToolMode('select')}
+            aria-label="Select tool"
+            className={toolButtonClass(toolMode === 'select')}
+          >
+            <MousePointer2 className="h-3.5 w-3.5" />
+            <span className="hidden lg:inline">Select</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setToolMode('connect')}
+            aria-label="Connect tool"
+            className={toolButtonClass(toolMode === 'connect')}
+          >
+            <Link2 className="h-3.5 w-3.5" />
+            <span className="hidden lg:inline">Connect</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setToolMode('pan')}
+            aria-label="Pan tool"
+            className={toolButtonClass(toolMode === 'pan')}
+          >
+            <Hand className="h-3.5 w-3.5" />
+            <span className="hidden lg:inline">Pan</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setToolMode('text')}
+            aria-label="Note tool"
+            className={toolButtonClass(toolMode === 'text')}
+          >
+            <StickyNote className="h-3.5 w-3.5" />
+            <span className="hidden lg:inline">Note</span>
+          </button>
+        </div>
+
+        <div className="h-5 w-px shrink-0 bg-slate-200 dark:bg-slate-700" />
+
+        {/* Undo / Redo */}
+        <div className="flex shrink-0 items-center gap-0.5">
+          <button
+            type="button"
+            onClick={handleUndo}
+            disabled={past.length === 0}
+            aria-label="Undo"
+            className="rounded-lg p-1.5 text-slate-600 transition hover:bg-slate-100 disabled:opacity-40 dark:text-slate-300 dark:hover:bg-slate-800"
+          >
+            <Undo2 className="h-4 w-4" />
+          </button>
+          <button
+            type="button"
+            onClick={handleRedo}
+            disabled={future.length === 0}
+            aria-label="Redo"
+            className="rounded-lg p-1.5 text-slate-600 transition hover:bg-slate-100 disabled:opacity-40 dark:text-slate-300 dark:hover:bg-slate-800"
+          >
+            <Redo2 className="h-4 w-4" />
+          </button>
+        </div>
+
+        {/* Zoom controls */}
+        <div className="hidden shrink-0 items-center gap-0.5 sm:flex">
+          <button
+            type="button"
+            onClick={() => setZoom((z) => Math.max(0.4, Number((z - 0.1).toFixed(2))))}
+            aria-label="Zoom out"
+            className="rounded-lg p-1.5 text-slate-600 transition hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800"
+          >
+            <Minus className="h-3.5 w-3.5" />
+          </button>
+          <span className="w-10 text-center text-xs font-medium text-slate-600 dark:text-slate-300">
+            {Math.round(zoom * 100)}%
+          </span>
+          <button
+            type="button"
+            onClick={() => setZoom((z) => Math.min(2, Number((z + 0.1).toFixed(2))))}
+            aria-label="Zoom in"
+            className="rounded-lg p-1.5 text-slate-600 transition hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800"
+          >
+            <Plus className="h-3.5 w-3.5" />
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setZoom(1);
+              setPan({ x: 0, y: 0 });
+            }}
+            aria-label="Reset view"
+            className="rounded-lg p-1.5 text-slate-600 transition hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800"
+          >
+            <RotateCcw className="h-3.5 w-3.5" />
+          </button>
+        </div>
+
+        <div className="ml-auto flex shrink-0 items-center gap-1.5">
+          <SaveStatusBadge state={saveState} />
+
+          <button
+            type="button"
+            onClick={handleRunSimulation}
+            className="inline-flex shrink-0 items-center gap-1.5 rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white shadow-xs transition hover:bg-indigo-500"
+          >
+            <Play className="h-3.5 w-3.5" />
+            Simulate
+          </button>
+
+          <button
+            type="button"
+            onClick={handleExport}
+            aria-label="Export JSON"
+            title="Export diagram as JSON"
+            className="rounded-lg p-1.5 text-slate-600 transition hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800"
+          >
+            <Download className="h-4 w-4" />
+          </button>
+          <button
+            type="button"
+            onClick={() => fileInputRef.current?.click()}
+            aria-label="Import JSON"
+            title="Import diagram JSON"
+            className="rounded-lg p-1.5 text-slate-600 transition hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800"
+          >
+            <Upload className="h-4 w-4" />
+          </button>
+          <input
+            ref={fileInputRef}
+            type="file"
+            accept="application/json"
+            onChange={(e) => {
+              void handleImportFile(e);
+            }}
+            className="hidden"
+          />
+
+          <button
+            type="button"
+            onClick={handleClearCanvas}
+            aria-label="Clear whiteboard"
+            title="Clear whiteboard"
+            className="rounded-lg p-1.5 text-slate-600 transition hover:bg-rose-50 hover:text-rose-600 dark:text-slate-300 dark:hover:bg-rose-950/60 dark:hover:text-rose-400"
+          >
+            <Trash2 className="h-4 w-4" />
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setTheme((prev) => (prev === 'dark' ? 'light' : 'dark'))}
+            aria-label={`Switch to ${theme === 'dark' ? 'light' : 'dark'} mode`}
+            className="rounded-lg p-1.5 text-slate-600 transition hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800"
+          >
+            {theme === 'dark' ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
+          </button>
+
+          {!inspectorOpen && (
+            <button
+              type="button"
+              onClick={() => setInspectorOpen(true)}
+              aria-label="Open inspector sidebar"
+              className={toolButtonClass(false)}
+            >
+              <PanelRight className="h-4 w-4" />
+              <span className="hidden sm:inline">Inspector</span>
+            </button>
+          )}
+        </div>
+      </header>
+
+      {/* Actionable error banner */}
+      {bannerError && (
+        <div
+          role="alert"
+          className="flex shrink-0 items-center justify-between gap-2 border-b border-rose-200 bg-rose-50 px-4 py-2 text-xs text-rose-800 dark:border-rose-900 dark:bg-rose-950/70 dark:text-rose-200"
+        >
+          <span>
+            <strong>{bannerError.code}:</strong> {bannerError.message}
+          </span>
+          <button
+            type="button"
+            aria-label="Dismiss error"
+            onClick={() => setBannerError(null)}
+            className="rounded p-0.5 hover:bg-rose-100 dark:hover:bg-rose-900"
+          >
+            <X className="h-3.5 w-3.5" />
+          </button>
+        </div>
+      )}
+
+      {/* Main workspace shell */}
+      <main className="relative flex min-h-0 flex-1 overflow-hidden">
+        <PaletteSidebar
+          isOpen={paletteOpen}
+          activeChallengeId={diagram.activeChallengeId}
+          onClose={() => setPaletteOpen(false)}
+          onAddComponent={handleAddComponent}
+          onLoadPreset={handleLoadPreset}
+        />
+
+        <div className="min-w-0 flex-1">
+          <ErrorBoundary viewName="Whiteboard">
+            <WhiteboardCanvas
+              nodes={diagram.nodes}
+              edges={diagram.edges}
+              notes={diagram.notes}
+              toolMode={toolMode}
+              selectedNodeId={selectedNodeId}
+              selectedEdgeId={selectedEdgeId}
+              connectSourceId={connectSourceId}
+              zoom={zoom}
+              pan={pan}
+              report={report}
+              onPanChange={setPan}
+              onZoomChange={setZoom}
+              onSelectNode={(id) => {
+                setSelectedNodeId(id);
+                if (id) {
+                  setInspectorTab('whiteboard');
+                }
+              }}
+              onSelectEdge={(id) => {
+                setSelectedEdgeId(id);
+                if (id) {
+                  setInspectorTab('whiteboard');
+                }
+              }}
+              onMoveNode={handleMoveNode}
+              onRenameNode={handleRenameNode}
+              onDeleteNode={handleDeleteNode}
+              onDeleteEdge={handleDeleteEdge}
+              onStartConnect={setConnectSourceId}
+              onCompleteConnect={handleCompleteConnect}
+              onCancelConnect={() => setConnectSourceId(null)}
+              onAddNoteAt={handleAddNoteAt}
+              onUpdateNote={handleUpdateNote}
+              onDeleteNote={handleDeleteNote}
+              onMoveNote={handleMoveNote}
+              onLoadPreset={handleLoadPreset}
+            />
+          </ErrorBoundary>
+        </div>
+
+        <InspectorSidebar
+          isOpen={inspectorOpen}
+          activeTab={inspectorTab}
+          selectedNode={selectedNode}
+          selectedEdge={selectedEdge}
+          requirements={diagram.requirements}
+          report={report}
+          onTabChange={setInspectorTab}
+          onClose={() => setInspectorOpen(false)}
+          onUpdateNodeLabel={handleRenameNode}
+          onUpdateNodeConfig={handleUpdateNodeConfig}
+          onDeleteNode={handleDeleteNode}
+          onUpdateEdge={handleUpdateEdge}
+          onDeleteEdge={handleDeleteEdge}
+          onUpdateRequirements={handleUpdateRequirements}
+          onRunSimulation={handleRunSimulation}
+        />
+      </main>
+    </div>
+  );
+}
+export default App;

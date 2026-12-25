@@ -1,0 +1,737 @@
+import {
+  useEffect,
+  useRef,
+  useState,
+  type MouseEvent,
+  type PointerEvent,
+  type WheelEvent,
+} from 'react';
+import { Link2, Sparkles, StickyNote, Trash2 } from 'lucide-react';
+import { ComponentIcon, COMPONENT_STYLES } from '../../components/ComponentIcon';
+import { formatLatencyMs, formatPct, formatRps } from '../../engines/format';
+import { CHALLENGE_PRESETS } from '../../shared/presets';
+import type { CanvasToolMode } from '../../shared/stateMachines';
+import type {
+  ArchitectureNode,
+  CanvasNote,
+  ChallengePreset,
+  CheckStatus,
+  ConnectionEdge,
+  NodeSimulationMetric,
+  SimulationReport,
+} from '../../shared/types';
+
+export const NODE_WIDTH = 176;
+export const NODE_HEIGHT = 88;
+
+interface WhiteboardCanvasProps {
+  readonly nodes: readonly ArchitectureNode[];
+  readonly edges: readonly ConnectionEdge[];
+  readonly notes: readonly CanvasNote[];
+  readonly toolMode: CanvasToolMode;
+  readonly selectedNodeId: string | null;
+  readonly selectedEdgeId: string | null;
+  readonly connectSourceId: string | null;
+  readonly zoom: number;
+  readonly pan: { readonly x: number; readonly y: number };
+  readonly report: SimulationReport | null;
+  readonly onPanChange: (next: { readonly x: number; readonly y: number }) => void;
+  readonly onZoomChange: (nextZoom: number) => void;
+  readonly onSelectNode: (nodeId: string | null) => void;
+  readonly onSelectEdge: (edgeId: string | null) => void;
+  readonly onMoveNode: (nodeId: string, x: number, y: number, commitHistory: boolean) => void;
+  readonly onRenameNode: (nodeId: string, label: string) => void;
+  readonly onDeleteNode: (nodeId: string) => void;
+  readonly onDeleteEdge: (edgeId: string) => void;
+  readonly onStartConnect: (sourceId: string) => void;
+  readonly onCompleteConnect: (targetId: string) => void;
+  readonly onCancelConnect: () => void;
+  readonly onAddNoteAt: (x: number, y: number) => string;
+  readonly onUpdateNote: (noteId: string, text: string) => void;
+  readonly onDeleteNote: (noteId: string) => void;
+  readonly onMoveNote: (noteId: string, x: number, y: number, commitHistory: boolean) => void;
+  readonly onLoadPreset: (preset: ChallengePreset, includeStarterNodes: boolean) => void;
+}
+
+interface DragState {
+  readonly kind: 'node' | 'note' | 'pan';
+  readonly targetId: string | null;
+  readonly startClientX: number;
+  readonly startClientY: number;
+  readonly originX: number;
+  readonly originY: number;
+  readonly moved: boolean;
+}
+
+function statusRingClass(status: CheckStatus | undefined): string {
+  switch (status) {
+    case 'pass':
+      return 'ring-2 ring-emerald-500/70 dark:ring-emerald-400/70';
+    case 'warn':
+      return 'ring-2 ring-amber-500/80 dark:ring-amber-400/80';
+    case 'fail':
+      return 'ring-2 ring-rose-500/90 dark:ring-rose-400/90';
+    default:
+      return '';
+  }
+}
+
+function statusDotClass(status: CheckStatus): string {
+  switch (status) {
+    case 'pass':
+      return 'bg-emerald-500';
+    case 'warn':
+      return 'bg-amber-500';
+    case 'fail':
+      return 'bg-rose-500';
+  }
+}
+
+function getEdgePath(
+  source: ArchitectureNode,
+  target: ArchitectureNode,
+): { readonly d: string; readonly midX: number; readonly midY: number } {
+  const sx = source.x + NODE_WIDTH;
+  const sy = source.y + NODE_HEIGHT / 2;
+  const tx = target.x;
+  const ty = target.y + NODE_HEIGHT / 2;
+
+  const isBackward = tx < sx - 40;
+  if (isBackward) {
+    const startX = source.x + NODE_WIDTH / 2;
+    const startY = source.y + NODE_HEIGHT;
+    const endX = target.x + NODE_WIDTH / 2;
+    const endY = target.y + NODE_HEIGHT;
+    const curveDrop = Math.max(60, Math.abs(startX - endX) * 0.2);
+    const d = `M ${startX} ${startY} C ${startX} ${startY + curveDrop}, ${endX} ${endY + curveDrop}, ${endX} ${endY}`;
+    return { d, midX: (startX + endX) / 2, midY: Math.max(startY, endY) + curveDrop * 0.72 };
+  }
+
+  const dx = Math.max(50, Math.abs(tx - sx) * 0.45);
+  const d = `M ${sx} ${sy} C ${sx + dx} ${sy}, ${tx - dx} ${ty}, ${tx} ${ty}`;
+  return { d, midX: (sx + tx) / 2, midY: (sy + ty) / 2 };
+}
+
+export function WhiteboardCanvas({
+  nodes,
+  edges,
+  notes,
+  toolMode,
+  selectedNodeId,
+  selectedEdgeId,
+  connectSourceId,
+  zoom,
+  pan,
+  report,
+  onPanChange,
+  onZoomChange,
+  onSelectNode,
+  onSelectEdge,
+  onMoveNode,
+  onRenameNode,
+  onDeleteNode,
+  onDeleteEdge,
+  onStartConnect,
+  onCompleteConnect,
+  onCancelConnect,
+  onAddNoteAt,
+  onUpdateNote,
+  onDeleteNote,
+  onMoveNote,
+  onLoadPreset,
+}: WhiteboardCanvasProps) {
+  const containerRef = useRef<HTMLDivElement | null>(null);
+  const [dragState, setDragState] = useState<DragState | null>(null);
+  const [editingNodeId, setEditingNodeId] = useState<string | null>(null);
+  const [editingNodeLabel, setEditingNodeLabel] = useState<string>('');
+  const [editingNoteId, setEditingNoteId] = useState<string | null>(null);
+  const [cursorWorld, setCursorWorld] = useState<{ readonly x: number; readonly y: number } | null>(
+    null,
+  );
+
+  const metricByNodeId = new Map<string, NodeSimulationMetric>();
+  if (report) {
+    for (const metric of report.nodeMetrics) {
+      metricByNodeId.set(metric.nodeId, metric);
+    }
+  }
+
+  const criticalNodeSet = new Set<string>(report?.criticalPathNodeIds ?? []);
+
+  useEffect(() => {
+    if (!dragState) {
+      return;
+    }
+
+    const handleMove = (event: globalThis.PointerEvent): void => {
+      const dx = (event.clientX - dragState.startClientX) / zoom;
+      const dy = (event.clientY - dragState.startClientY) / zoom;
+      const moved = dragState.moved || Math.abs(event.clientX - dragState.startClientX) > 2 || Math.abs(event.clientY - dragState.startClientY) > 2;
+      if (!moved) {
+        return;
+      }
+      if (!dragState.moved) {
+        setDragState({ ...dragState, moved: true });
+      }
+      if (dragState.kind === 'pan') {
+        onPanChange({
+          x: dragState.originX + (event.clientX - dragState.startClientX),
+          y: dragState.originY + (event.clientY - dragState.startClientY),
+        });
+      } else if (dragState.kind === 'node' && dragState.targetId) {
+        onMoveNode(dragState.targetId, Math.round(dragState.originX + dx), Math.round(dragState.originY + dy), false);
+      } else if (dragState.kind === 'note' && dragState.targetId) {
+        onMoveNote(dragState.targetId, Math.round(dragState.originX + dx), Math.round(dragState.originY + dy), false);
+      }
+    };
+
+    const handleUp = (event: globalThis.PointerEvent): void => {
+      if (dragState.moved) {
+        const dx = (event.clientX - dragState.startClientX) / zoom;
+        const dy = (event.clientY - dragState.startClientY) / zoom;
+        if (dragState.kind === 'node' && dragState.targetId) {
+          onMoveNode(dragState.targetId, Math.round(dragState.originX + dx), Math.round(dragState.originY + dy), true);
+        } else if (dragState.kind === 'note' && dragState.targetId) {
+          onMoveNote(dragState.targetId, Math.round(dragState.originX + dx), Math.round(dragState.originY + dy), true);
+        }
+      }
+      setDragState(null);
+    };
+
+    window.addEventListener('pointermove', handleMove);
+    window.addEventListener('pointerup', handleUp);
+    return () => {
+      window.removeEventListener('pointermove', handleMove);
+      window.removeEventListener('pointerup', handleUp);
+    };
+  }, [dragState, onMoveNode, onMoveNote, onPanChange, zoom]);
+
+  const toWorldPoint = (clientX: number, clientY: number): { readonly x: number; readonly y: number } => {
+    const rect = containerRef.current?.getBoundingClientRect();
+    if (!rect) {
+      return { x: 0, y: 0 };
+    }
+    return {
+      x: (clientX - rect.left - pan.x) / zoom,
+      y: (clientY - rect.top - pan.y) / zoom,
+    };
+  };
+
+  const handleCanvasPointerDown = (event: PointerEvent<HTMLDivElement>): void => {
+    if (event.target !== event.currentTarget && !(event.target as HTMLElement).dataset['canvasBg']) {
+      return;
+    }
+
+    if (toolMode === 'text') {
+      const point = toWorldPoint(event.clientX, event.clientY);
+      const newNoteId = onAddNoteAt(Math.round(point.x - 80), Math.round(point.y - 24));
+      setEditingNoteId(newNoteId);
+      return;
+    }
+
+    if (connectSourceId) {
+      onCancelConnect();
+    }
+
+    onSelectNode(null);
+    onSelectEdge(null);
+    setEditingNodeId(null);
+    setEditingNoteId(null);
+
+    if (toolMode === 'pan' || event.button === 1 || event.button === 0) {
+      setDragState({
+        kind: 'pan',
+        targetId: null,
+        startClientX: event.clientX,
+        startClientY: event.clientY,
+        originX: pan.x,
+        originY: pan.y,
+        moved: false,
+      });
+    }
+  };
+
+  const handleCanvasDoubleClick = (event: MouseEvent<HTMLDivElement>): void => {
+    if (event.target !== event.currentTarget && !(event.target as HTMLElement).dataset['canvasBg']) {
+      return;
+    }
+    const point = toWorldPoint(event.clientX, event.clientY);
+    const newNoteId = onAddNoteAt(Math.round(point.x - 80), Math.round(point.y - 20));
+    setEditingNoteId(newNoteId);
+  };
+
+  const handleCanvasPointerMove = (event: PointerEvent<HTMLDivElement>): void => {
+    if (!connectSourceId) {
+      return;
+    }
+    setCursorWorld(toWorldPoint(event.clientX, event.clientY));
+  };
+
+  const handleWheel = (event: WheelEvent<HTMLDivElement>): void => {
+    if (event.ctrlKey || event.metaKey) {
+      event.preventDefault();
+      const delta = -event.deltaY * 0.0015;
+      const nextZoom = Math.min(2, Math.max(0.4, Number((zoom + delta).toFixed(2))));
+      onZoomChange(nextZoom);
+    } else {
+      onPanChange({
+        x: pan.x - event.deltaX,
+        y: pan.y - event.deltaY,
+      });
+    }
+  };
+
+  const commitNodeLabel = (nodeId: string): void => {
+    const trimmed = editingNodeLabel.trim();
+    if (trimmed.length > 0) {
+      onRenameNode(nodeId, trimmed);
+    }
+    setEditingNodeId(null);
+  };
+
+  const nodeMap = new Map<string, ArchitectureNode>();
+  for (const node of nodes) {
+    nodeMap.set(node.id, node);
+  }
+
+  const connectSourceNode = connectSourceId ? nodeMap.get(connectSourceId) : undefined;
+  const cursorClass =
+    toolMode === 'pan' || dragState?.kind === 'pan'
+      ? 'cursor-grab active:cursor-grabbing'
+      : toolMode === 'connect'
+        ? 'cursor-crosshair'
+        : toolMode === 'text'
+          ? 'cursor-text'
+          : 'cursor-default';
+
+  return (
+    <div
+      ref={containerRef}
+      data-canvas-bg="true"
+      onPointerDown={handleCanvasPointerDown}
+      onPointerMove={handleCanvasPointerMove}
+      onDoubleClick={handleCanvasDoubleClick}
+      onWheel={handleWheel}
+      className={`whiteboard-grid-light relative h-full w-full overflow-hidden bg-slate-50 select-none dark:bg-slate-950 ${cursorClass}`}
+    >
+      {/* Empty state — clean canvas with 1-click starters */}
+      {nodes.length === 0 && notes.length === 0 && (
+        <div
+          data-canvas-bg="true"
+          className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center p-6"
+        >
+          <div className="pointer-events-auto max-w-lg rounded-2xl border border-dashed border-slate-300 bg-white/90 p-6 text-center shadow-sm backdrop-blur dark:border-slate-700 dark:bg-slate-900/90">
+            <div className="mx-auto mb-3 flex h-11 w-11 items-center justify-center rounded-xl bg-indigo-100 text-indigo-700 dark:bg-indigo-950/70 dark:text-indigo-300">
+              <Sparkles className="h-5 w-5" />
+            </div>
+            <h2 className="text-base font-semibold text-slate-900 dark:text-slate-100">
+              Start with a clean whiteboard
+            </h2>
+            <p className="mt-1.5 text-sm text-slate-600 dark:text-slate-400">
+              Add components from the left palette, double-click anywhere to drop a note, wire connections, and run a simulation to validate scale, data size, latency, and availability.
+            </p>
+            <div className="mt-4 flex flex-wrap justify-center gap-2">
+              {CHALLENGE_PRESETS.map((preset) => (
+                <button
+                  key={preset.id}
+                  type="button"
+                  onClick={() => onLoadPreset(preset, true)}
+                  className="rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-800 shadow-xs transition hover:border-indigo-300 hover:bg-indigo-50 hover:text-indigo-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 dark:hover:border-indigo-600 dark:hover:bg-indigo-950/60 dark:hover:text-indigo-300"
+                >
+                  Try {preset.title}
+                </button>
+              ))}
+            </div>
+            <p className="mt-4 text-[11px] text-slate-500 dark:text-slate-400">
+              Shortcuts: <kbd className="rounded border border-slate-300 px-1 dark:border-slate-600">V</kbd> Select ·{' '}
+              <kbd className="rounded border border-slate-300 px-1 dark:border-slate-600">C</kbd> Connect ·{' '}
+              <kbd className="rounded border border-slate-300 px-1 dark:border-slate-600">T</kbd> Note ·{' '}
+              <kbd className="rounded border border-slate-300 px-1 dark:border-slate-600">⌘Z</kbd> Undo ·{' '}
+              <kbd className="rounded border border-slate-300 px-1 dark:border-slate-600">Del</kbd> Delete
+            </p>
+          </div>
+        </div>
+      )}
+
+      {/* Transformable world layer */}
+      <div
+        data-canvas-bg="true"
+        className="absolute inset-0 origin-top-left"
+        style={{
+          transform: `translate(${pan.x}px, ${pan.y}px) scale(${zoom})`,
+        }}
+      >
+        {/* SVG Edges Layer */}
+        <svg className="pointer-events-none absolute top-0 left-0 h-[4000px] w-[4000px] overflow-visible">
+          <defs>
+            <marker
+              id="arrow-default"
+              markerWidth="10"
+              markerHeight="8"
+              refX="9"
+              refY="4"
+              orient="auto"
+            >
+              <polygon points="0 0, 10 4, 0 8" className="fill-slate-400 dark:fill-slate-500" />
+            </marker>
+            <marker
+              id="arrow-selected"
+              markerWidth="10"
+              markerHeight="8"
+              refX="9"
+              refY="4"
+              orient="auto"
+            >
+              <polygon points="0 0, 10 4, 0 8" className="fill-indigo-500 dark:fill-indigo-400" />
+            </marker>
+            <marker
+              id="arrow-critical"
+              markerWidth="10"
+              markerHeight="8"
+              refX="9"
+              refY="4"
+              orient="auto"
+            >
+              <polygon points="0 0, 10 4, 0 8" className="fill-emerald-500 dark:fill-emerald-400" />
+            </marker>
+          </defs>
+
+          {edges.map((edge) => {
+            const source = nodeMap.get(edge.sourceId);
+            const target = nodeMap.get(edge.targetId);
+            if (!source || !target) {
+              return null;
+            }
+            const { d, midX, midY } = getEdgePath(source, target);
+            const isSelected = edge.id === selectedEdgeId;
+            const isCritical =
+              criticalNodeSet.has(edge.sourceId) &&
+              criticalNodeSet.has(edge.targetId) &&
+              edge.protocol !== 'Async Queue';
+            const strokeClass = isSelected
+              ? 'stroke-indigo-500 dark:stroke-indigo-400'
+              : isCritical
+                ? 'stroke-emerald-500/80 dark:stroke-emerald-400/80'
+                : 'stroke-slate-400 dark:stroke-slate-500';
+            const markerEnd = isSelected
+              ? 'url(#arrow-selected)'
+              : isCritical
+                ? 'url(#arrow-critical)'
+                : 'url(#arrow-default)';
+
+            return (
+              <g key={edge.id} className="pointer-events-auto cursor-pointer">
+                <path
+                  d={d}
+                  fill="none"
+                  stroke="transparent"
+                  strokeWidth={18}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onSelectEdge(edge.id);
+                    onSelectNode(null);
+                  }}
+                />
+                <path
+                  d={d}
+                  fill="none"
+                  strokeWidth={isSelected ? 3 : 2}
+                  strokeDasharray={edge.protocol === 'Async Queue' ? '6 4' : undefined}
+                  markerEnd={markerEnd}
+                  className={strokeClass}
+                />
+                <foreignObject x={midX - 48} y={midY - 12} width={96} height={24}>
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onSelectEdge(edge.id);
+                      onSelectNode(null);
+                    }}
+                    className={`mx-auto flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-medium shadow-xs transition ${
+                      isSelected
+                        ? 'border-indigo-400 bg-indigo-50 text-indigo-700 dark:border-indigo-500 dark:bg-indigo-950 dark:text-indigo-200'
+                        : 'border-slate-200 bg-white/95 text-slate-600 hover:border-slate-300 dark:border-slate-700 dark:bg-slate-900/95 dark:text-slate-300'
+                    }`}
+                  >
+                    <span className="truncate">{edge.label || edge.protocol}</span>
+                    {isSelected && (
+                      <Trash2
+                        className="h-2.5 w-2.5 shrink-0 text-rose-500"
+                        onClick={(ev) => {
+                          ev.stopPropagation();
+                          onDeleteEdge(edge.id);
+                        }}
+                      />
+                    )}
+                  </button>
+                </foreignObject>
+              </g>
+            );
+          })}
+
+          {connectSourceNode && cursorWorld && (
+            <path
+              d={`M ${connectSourceNode.x + NODE_WIDTH} ${connectSourceNode.y + NODE_HEIGHT / 2} L ${cursorWorld.x} ${cursorWorld.y}`}
+              fill="none"
+              strokeWidth={2}
+              strokeDasharray="5 5"
+              className="stroke-indigo-500 dark:stroke-indigo-400"
+            />
+          )}
+        </svg>
+
+        {/* Architecture Nodes */}
+        {nodes.map((node) => {
+          const style = COMPONENT_STYLES[node.kind];
+          const isSelected = node.id === selectedNodeId;
+          const isConnectSource = node.id === connectSourceId;
+          const metric = metricByNodeId.get(node.id);
+
+          return (
+            <div
+              key={node.id}
+              data-testid={`canvas-node-${node.id}`}
+              style={{
+                left: node.x,
+                top: node.y,
+                width: NODE_WIDTH,
+                minHeight: NODE_HEIGHT,
+              }}
+              onPointerDown={(event) => {
+                event.stopPropagation();
+                if (toolMode === 'connect') {
+                  if (!connectSourceId) {
+                    onStartConnect(node.id);
+                  } else if (connectSourceId !== node.id) {
+                    onCompleteConnect(node.id);
+                  } else {
+                    onCancelConnect();
+                  }
+                  return;
+                }
+                if (connectSourceId && connectSourceId !== node.id) {
+                  onCompleteConnect(node.id);
+                  return;
+                }
+                onSelectNode(node.id);
+                onSelectEdge(null);
+                setDragState({
+                  kind: 'node',
+                  targetId: node.id,
+                  startClientX: event.clientX,
+                  startClientY: event.clientY,
+                  originX: node.x,
+                  originY: node.y,
+                  moved: false,
+                });
+              }}
+              className={`group absolute flex flex-col rounded-xl border bg-white p-2.5 shadow-sm transition-shadow dark:bg-slate-900 ${
+                isSelected || isConnectSource
+                  ? 'border-indigo-500 shadow-md ring-2 ring-indigo-500/30 dark:border-indigo-400'
+                  : 'border-slate-200 hover:border-slate-300 dark:border-slate-700 dark:hover:border-slate-600'
+              } ${!isSelected && metric ? statusRingClass(metric.status) : ''}`}
+            >
+              <div className="flex items-start gap-2">
+                <span
+                  className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-lg ${style.badgeBg}`}
+                >
+                  <ComponentIcon kind={node.kind} className="h-4 w-4" />
+                </span>
+                <div className="min-w-0 flex-1">
+                  {editingNodeId === node.id ? (
+                    <input
+                      autoFocus
+                      type="text"
+                      aria-label="Node label editor"
+                      value={editingNodeLabel}
+                      onChange={(e) => setEditingNodeLabel(e.target.value)}
+                      onPointerDown={(e) => e.stopPropagation()}
+                      onBlur={() => commitNodeLabel(node.id)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') {
+                          commitNodeLabel(node.id);
+                        } else if (e.key === 'Escape') {
+                          setEditingNodeId(null);
+                        }
+                      }}
+                      className="w-full rounded border border-indigo-400 bg-white px-1 py-0.5 text-xs font-semibold text-slate-900 outline-none dark:border-indigo-500 dark:bg-slate-800 dark:text-slate-100"
+                    />
+                  ) : (
+                    <button
+                      type="button"
+                      onDoubleClick={(e) => {
+                        e.stopPropagation();
+                        setEditingNodeId(node.id);
+                        setEditingNodeLabel(node.label);
+                      }}
+                      title="Double-click to rename in place"
+                      className="block w-full truncate text-left text-xs font-semibold text-slate-900 dark:text-slate-100"
+                    >
+                      {node.label}
+                    </button>
+                  )}
+                  <div className="mt-0.5 flex items-center gap-1.5 text-[10px] text-slate-500 dark:text-slate-400">
+                    <span>{node.config.replicas}x</span>
+                    <span>·</span>
+                    <span>{node.config.latencyMs}ms</span>
+                    {node.config.sharded && (
+                      <>
+                        <span>·</span>
+                        <span className="font-medium text-teal-600 dark:text-teal-400">
+                          Sharded
+                        </span>
+                      </>
+                    )}
+                  </div>
+                </div>
+                {metric && (
+                  <span
+                    title={metric.bottleneckReason ?? 'Healthy'}
+                    className={`mt-1 h-2.5 w-2.5 shrink-0 rounded-full ${statusDotClass(metric.status)}`}
+                  />
+                )}
+              </div>
+
+              {/* Simulation metrics strip */}
+              {metric && node.kind !== 'client' && (
+                <div className="mt-2 border-t border-slate-100 pt-1.5 dark:border-slate-800">
+                  <div className="flex items-center justify-between text-[10px] text-slate-600 dark:text-slate-300">
+                    <span>{formatRps(metric.incomingRps)}</span>
+                    <span className="font-medium">
+                      {formatPct(metric.utilizationPct, 0)} · {formatLatencyMs(metric.estimatedLatencyMs)}
+                    </span>
+                  </div>
+                  <div className="mt-1 h-1.5 w-full overflow-hidden rounded-full bg-slate-100 dark:bg-slate-800">
+                    <div
+                      className={`h-full rounded-full transition-all ${statusDotClass(metric.status)}`}
+                      style={{ width: `${Math.min(100, Math.max(4, metric.utilizationPct))}%` }}
+                    />
+                  </div>
+                </div>
+              )}
+
+              {/* Touch-accessible quick actions when selected */}
+              {isSelected && (
+                <div className="mt-2 flex items-center justify-end gap-1 border-t border-slate-100 pt-1.5 dark:border-slate-800">
+                  <button
+                    type="button"
+                    onPointerDown={(e) => e.stopPropagation()}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      if (connectSourceId === node.id) {
+                        onCancelConnect();
+                      } else {
+                        onStartConnect(node.id);
+                      }
+                    }}
+                    className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-medium text-indigo-700 transition hover:bg-indigo-50 dark:text-indigo-300 dark:hover:bg-indigo-950/60"
+                    title="Connect to another component"
+                  >
+                    <Link2 className="h-3 w-3" />
+                    Connect
+                  </button>
+                  <button
+                    type="button"
+                    onPointerDown={(e) => e.stopPropagation()}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onDeleteNode(node.id);
+                    }}
+                    className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-medium text-rose-600 transition hover:bg-rose-50 dark:text-rose-400 dark:hover:bg-rose-950/60"
+                    title="Delete component"
+                  >
+                    <Trash2 className="h-3 w-3" />
+                    Delete
+                  </button>
+                </div>
+              )}
+            </div>
+          );
+        })}
+
+        {/* Canvas Sticky Notes (In-place editing) */}
+        {notes.map((note) => (
+          <div
+            key={note.id}
+            style={{ left: note.x, top: note.y }}
+            onPointerDown={(event) => {
+              event.stopPropagation();
+              if (editingNoteId === note.id) {
+                return;
+              }
+              setDragState({
+                kind: 'note',
+                targetId: note.id,
+                startClientX: event.clientX,
+                startClientY: event.clientY,
+                originX: note.x,
+                originY: note.y,
+                moved: false,
+              });
+            }}
+            onDoubleClick={(e) => {
+              e.stopPropagation();
+              setEditingNoteId(note.id);
+            }}
+            className="absolute w-48 rounded-lg border border-amber-300 bg-amber-50 p-2 shadow-sm dark:border-amber-700/80 dark:bg-amber-950/80"
+          >
+            <div className="mb-1 flex items-center justify-between text-amber-700 dark:text-amber-300">
+              <span className="inline-flex items-center gap-1 text-[10px] font-semibold">
+                <StickyNote className="h-3 w-3" />
+                Note
+              </span>
+              <button
+                type="button"
+                aria-label="Delete note"
+                onPointerDown={(e) => e.stopPropagation()}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onDeleteNote(note.id);
+                }}
+                className="rounded p-0.5 hover:bg-amber-200/70 dark:hover:bg-amber-900"
+              >
+                <Trash2 className="h-3 w-3" />
+              </button>
+            </div>
+            {editingNoteId === note.id ? (
+              <textarea
+                autoFocus
+                rows={3}
+                value={note.text}
+                placeholder="Type note..."
+                onPointerDown={(e) => e.stopPropagation()}
+                onChange={(e) => onUpdateNote(note.id, e.target.value)}
+                onBlur={() => setEditingNoteId(null)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Escape') {
+                    setEditingNoteId(null);
+                  }
+                }}
+                className="w-full resize-none rounded border border-amber-400 bg-white/80 p-1 text-xs text-slate-900 outline-none dark:border-amber-600 dark:bg-slate-900/70 dark:text-slate-100"
+              />
+            ) : (
+              <p className="min-h-[2rem] whitespace-pre-wrap text-xs text-slate-800 dark:text-amber-100">
+                {note.text || 'Double-click to edit...'}
+              </p>
+            )}
+          </div>
+        ))}
+      </div>
+
+      {/* Connecting mode banner in dedicated top-center safe slot */}
+      {connectSourceNode && (
+        <div className="pointer-events-auto absolute top-3 left-1/2 z-20 flex -translate-x-1/2 items-center gap-2 rounded-full border border-indigo-300 bg-indigo-50 px-3 py-1.5 text-xs font-medium text-indigo-800 shadow-sm dark:border-indigo-700 dark:bg-indigo-950 dark:text-indigo-200">
+          <span>Click a target component to connect from {connectSourceNode.label}</span>
+          <button
+            type="button"
+            onClick={onCancelConnect}
+            className="rounded bg-indigo-200/70 px-1.5 py-0.5 text-[10px] font-semibold hover:bg-indigo-300 dark:bg-indigo-800 dark:hover:bg-indigo-700"
+          >
+            Cancel
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}

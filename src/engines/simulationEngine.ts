@@ -1,0 +1,624 @@
+import { COMPONENT_SPECS } from '../shared/catalog';
+import { err, makeError, ok, type AppError, type Result } from '../shared/result';
+import type {
+  ArchitectureNode,
+  CheckStatus,
+  ConnectionEdge,
+  DiagramState,
+  NodeSimulationMetric,
+  RequirementCheck,
+  SimulationReport,
+  SystemRequirements,
+} from '../shared/types';
+import {
+  formatBandwidthMbps,
+  formatLatencyMs,
+  formatPct,
+  formatRps,
+  formatStorageGb,
+} from './format';
+
+interface TrafficLoad {
+  readRps: number;
+  writeRps: number;
+}
+
+function validateInputs(
+  diagram: DiagramState,
+): Result<{ readonly nodes: readonly ArchitectureNode[]; readonly edges: readonly ConnectionEdge[] }, AppError> {
+  if (diagram.nodes.length === 0) {
+    return err(
+      makeError(
+        'VALIDATION_ERROR',
+        'Add at least one component to the whiteboard before running a simulation.',
+      ),
+    );
+  }
+  const req: SystemRequirements = diagram.requirements;
+  if (req.targetReadRps < 0 || req.targetWriteRps < 0) {
+    return err(makeError('VALIDATION_ERROR', 'Target read/write RPS cannot be negative.'));
+  }
+  if (req.targetReadRps === 0 && req.targetWriteRps === 0) {
+    return err(makeError('VALIDATION_ERROR', 'Specify at least some read or write traffic to simulate.'));
+  }
+  if (req.totalDataSizeGb < 0 || req.avgPayloadKb <= 0) {
+    return err(makeError('VALIDATION_ERROR', 'Data size must be >= 0 and payload size must be > 0 KB.'));
+  }
+  if (req.maxP95LatencyMs <= 0) {
+    return err(makeError('VALIDATION_ERROR', 'Target p95 latency must be greater than 0 ms.'));
+  }
+  if (req.minAvailabilityPct <= 0 || req.minAvailabilityPct >= 100) {
+    return err(
+      makeError('VALIDATION_ERROR', 'Target availability must be strictly between 0% and 100%.'),
+    );
+  }
+  if (req.peakMultiplier < 1) {
+    return err(makeError('VALIDATION_ERROR', 'Peak traffic multiplier must be at least 1x.'));
+  }
+
+  return ok({ nodes: diagram.nodes, edges: diagram.edges });
+}
+
+function computeEffectiveAvailabilityPct(node: ArchitectureNode): number {
+  const single = Math.min(Math.max(node.config.availabilityPct, 50), 99.999) / 100;
+  if (node.kind === 'client' || node.kind === 'object_storage') {
+    return node.config.availabilityPct;
+  }
+  const copies = Math.max(1, Math.min(node.config.replicas, 3));
+  const failureProb = Math.pow(1 - single, copies);
+  return Math.min(99.999, (1 - failureProb) * 100);
+}
+
+function computeNodeStorageCapacityGb(node: ArchitectureNode): number {
+  const spec = COMPONENT_SPECS[node.kind];
+  if (!spec.canStoreData) {
+    return 0;
+  }
+  if (node.kind === 'object_storage') {
+    return node.config.storageGbPerReplica;
+  }
+  if (node.config.sharded) {
+    return node.config.storageGbPerReplica * Math.max(1, node.config.replicas);
+  }
+  return node.config.storageGbPerReplica;
+}
+
+function computeQueueingLatencyMs(baseLatencyMs: number, utilizationPct: number): number {
+  if (baseLatencyMs <= 0) {
+    return 0;
+  }
+  if (utilizationPct <= 60) {
+    return baseLatencyMs;
+  }
+  if (utilizationPct < 95) {
+    const ratio = (utilizationPct - 60) / 35;
+    return baseLatencyMs * (1 + ratio * ratio * 1.4);
+  }
+  const overloadRatio = Math.min((utilizationPct - 95) / 100, 3);
+  return baseLatencyMs * (2.4 + overloadRatio * 3.2);
+}
+
+function propagateTraffic(
+  nodes: readonly ArchitectureNode[],
+  edges: readonly ConnectionEdge[],
+  peakReadRps: number,
+  peakWriteRps: number,
+): {
+  readonly loads: ReadonlyMap<string, TrafficLoad>;
+  readonly reachableIds: ReadonlySet<string>;
+} {
+  const nodeMap = new Map<string, ArchitectureNode>();
+  const outgoing = new Map<string, ConnectionEdge[]>();
+  const incomingCount = new Map<string, number>();
+
+  for (const node of nodes) {
+    nodeMap.set(node.id, node);
+    outgoing.set(node.id, []);
+    incomingCount.set(node.id, 0);
+  }
+
+  for (const edge of edges) {
+    if (!nodeMap.has(edge.sourceId) || !nodeMap.has(edge.targetId)) {
+      continue;
+    }
+    outgoing.get(edge.sourceId)?.push(edge);
+    incomingCount.set(edge.targetId, (incomingCount.get(edge.targetId) ?? 0) + 1);
+  }
+
+  const clientNodes = nodes.filter((n) => n.kind === 'client');
+  const entryNodes =
+    clientNodes.length > 0
+      ? clientNodes
+      : nodes.filter((n) => (incomingCount.get(n.id) ?? 0) === 0);
+  const effectiveEntries = entryNodes.length > 0 ? entryNodes : nodes.slice(0, 1);
+
+  const loads = new Map<string, TrafficLoad>();
+  const reachableIds = new Set<string>();
+  const perEntryRead = peakReadRps / Math.max(1, effectiveEntries.length);
+  const perEntryWrite = peakWriteRps / Math.max(1, effectiveEntries.length);
+
+  for (const entry of effectiveEntries) {
+    loads.set(entry.id, { readRps: perEntryRead, writeRps: perEntryWrite });
+    reachableIds.add(entry.id);
+  }
+
+  const remainingIn = new Map<string, number>(incomingCount);
+  const queue: string[] = effectiveEntries.map((n) => n.id);
+  const processed = new Set<string>();
+  const maxSteps = nodes.length * 4;
+  let steps = 0;
+
+  while (queue.length > 0 && steps < maxSteps) {
+    steps += 1;
+    const currentId = queue.shift();
+    if (!currentId || processed.has(currentId)) {
+      continue;
+    }
+    processed.add(currentId);
+
+    const currentNode = nodeMap.get(currentId);
+    const currentLoad = loads.get(currentId);
+    const outEdges = outgoing.get(currentId) ?? [];
+    if (!currentNode || !currentLoad || outEdges.length === 0) {
+      continue;
+    }
+
+    const spec = COMPONENT_SPECS[currentNode.kind];
+    let passThroughRead = currentLoad.readRps;
+    let passThroughWrite = currentLoad.writeRps;
+
+    if (spec.canCache) {
+      const hitRate = Math.min(Math.max(currentNode.config.cacheHitRate, 0), 0.99);
+      passThroughRead = currentLoad.readRps * (1 - hitRate);
+    }
+
+    if (currentNode.kind === 'message_queue') {
+      passThroughWrite = currentLoad.writeRps * 0.72;
+    }
+
+    const childNodes = outEdges
+      .map((e) => nodeMap.get(e.targetId))
+      .filter((n): n is ArchitectureNode => n !== undefined);
+
+    const cacheChildren = childNodes.filter((n) => n.kind === 'cache' || n.kind === 'cdn');
+    const storageChildren = childNodes.filter((n) => COMPONENT_SPECS[n.kind].canStoreData);
+    const hasCacheAndStorage = cacheChildren.length > 0 && storageChildren.length > 0;
+
+    for (const edge of outEdges) {
+      const targetNode = nodeMap.get(edge.targetId);
+      if (!targetNode) {
+        continue;
+      }
+      reachableIds.add(targetNode.id);
+
+      let edgeRead = passThroughRead / outEdges.length;
+      let edgeWrite = passThroughWrite / outEdges.length;
+
+      if (hasCacheAndStorage) {
+        if (targetNode.kind === 'cache' || targetNode.kind === 'cdn') {
+          edgeRead = passThroughRead / cacheChildren.length;
+          edgeWrite = 0;
+        } else if (COMPONENT_SPECS[targetNode.kind].canStoreData) {
+          const avgHitRate =
+            cacheChildren.reduce((sum, c) => sum + c.config.cacheHitRate, 0) /
+            Math.max(1, cacheChildren.length);
+          edgeRead = (passThroughRead * (1 - Math.min(avgHitRate, 0.99))) / storageChildren.length;
+          edgeWrite = passThroughWrite / storageChildren.length;
+        } else {
+          edgeRead = 0;
+          edgeWrite = passThroughWrite / Math.max(1, childNodes.length - cacheChildren.length);
+        }
+      } else if (targetNode.kind === 'message_queue' || edge.protocol === 'Async Queue') {
+        edgeRead = 0;
+        edgeWrite = passThroughWrite;
+      } else if (targetNode.kind === 'cdn') {
+        edgeRead = passThroughRead * 0.7;
+        edgeWrite = 0;
+      }
+
+      const existing = loads.get(targetNode.id) ?? { readRps: 0, writeRps: 0 };
+      loads.set(targetNode.id, {
+        readRps: existing.readRps + edgeRead,
+        writeRps: existing.writeRps + edgeWrite,
+      });
+
+      const nextIn = (remainingIn.get(targetNode.id) ?? 1) - 1;
+      remainingIn.set(targetNode.id, nextIn);
+      if (nextIn <= 0 && !processed.has(targetNode.id)) {
+        queue.push(targetNode.id);
+      }
+    }
+
+    for (const edge of outEdges) {
+      if (!processed.has(edge.targetId) && !queue.includes(edge.targetId)) {
+        queue.push(edge.targetId);
+      }
+    }
+  }
+
+  return { loads, reachableIds };
+}
+
+function findCriticalPath(
+  nodes: readonly ArchitectureNode[],
+  edges: readonly ConnectionEdge[],
+  metricMap: ReadonlyMap<string, NodeSimulationMetric>,
+  reachableIds: ReadonlySet<string>,
+): { readonly latencyMs: number; readonly pathIds: readonly string[] } {
+  const outgoing = new Map<string, string[]>();
+  const nodeMap = new Map<string, ArchitectureNode>();
+  for (const node of nodes) {
+    nodeMap.set(node.id, node);
+    outgoing.set(node.id, []);
+  }
+  for (const edge of edges) {
+    if (edge.protocol === 'Async Queue') {
+      continue;
+    }
+    if (nodeMap.has(edge.sourceId) && nodeMap.has(edge.targetId)) {
+      outgoing.get(edge.sourceId)?.push(edge.targetId);
+    }
+  }
+
+  const clientStarts = nodes.filter((n) => n.kind === 'client' && reachableIds.has(n.id));
+  const starts =
+    clientStarts.length > 0
+      ? clientStarts
+      : nodes.filter((n) => reachableIds.has(n.id)).slice(0, 1);
+
+  let bestLatency = 0;
+  let bestPath: string[] = [];
+
+  const dfs = (currentId: string, accLatency: number, path: string[], visited: Set<string>): void => {
+    const metric = metricMap.get(currentId);
+    const node = nodeMap.get(currentId);
+    if (!metric || !node) {
+      return;
+    }
+    const nextLatency = accLatency + metric.estimatedLatencyMs;
+    const nextPath = [...path, currentId];
+    const neighbors = (outgoing.get(currentId) ?? []).filter((id) => {
+      if (visited.has(id)) {
+        return false;
+      }
+      const targetNode = nodeMap.get(id);
+      return targetNode?.kind !== 'worker';
+    });
+
+    if (neighbors.length === 0) {
+      if (nextLatency > bestLatency) {
+        bestLatency = nextLatency;
+        bestPath = nextPath;
+      }
+      return;
+    }
+
+    visited.add(currentId);
+    for (const neighborId of neighbors) {
+      dfs(neighborId, nextLatency, nextPath, visited);
+    }
+    visited.delete(currentId);
+  };
+
+  for (const start of starts) {
+    dfs(start.id, 0, [], new Set<string>());
+  }
+
+  return { latencyMs: bestLatency, pathIds: bestPath };
+}
+
+function worstStatus(statuses: readonly CheckStatus[]): CheckStatus {
+  if (statuses.includes('fail')) {
+    return 'fail';
+  }
+  if (statuses.includes('warn')) {
+    return 'warn';
+  }
+  return 'pass';
+}
+
+export function runSimulation(
+  diagram: DiagramState,
+  nowIso: string = new Date().toISOString(),
+): Result<SimulationReport, AppError> {
+  const validated = validateInputs(diagram);
+  if (!validated.ok) {
+    return validated;
+  }
+
+  const { nodes, edges } = validated.value;
+  const req = diagram.requirements;
+  const peakReadRps = req.targetReadRps * req.peakMultiplier;
+  const peakWriteRps = req.targetWriteRps * req.peakMultiplier;
+  const peakTotalRps = peakReadRps + peakWriteRps;
+
+  const { loads, reachableIds } = propagateTraffic(nodes, edges, peakReadRps, peakWriteRps);
+
+  const nodeMetrics: NodeSimulationMetric[] = [];
+  const metricMap = new Map<string, NodeSimulationMetric>();
+  const singlePointOfFailureIds: string[] = [];
+
+  let totalStorageCapacityGb = 0;
+  let estimatedMonthlyCostUsd = 0;
+
+  for (const node of nodes) {
+    const load = loads.get(node.id) ?? { readRps: 0, writeRps: 0 };
+    const incomingRps = load.readRps + load.writeRps;
+    const capacityRps =
+      node.kind === 'client'
+        ? Math.max(peakTotalRps, node.config.rpsPerReplica)
+        : node.config.replicas * node.config.rpsPerReplica;
+    const utilizationPct =
+      node.kind === 'client' ? 0 : Math.min(999, (incomingRps / Math.max(1, capacityRps)) * 100);
+    const estimatedLatencyMs = computeQueueingLatencyMs(node.config.latencyMs, utilizationPct);
+    const storageCapacityGb = computeNodeStorageCapacityGb(node);
+    const availabilityPct = computeEffectiveAvailabilityPct(node);
+    const monthlyCostUsd = node.config.replicas * node.config.costPerReplicaUsd;
+
+    totalStorageCapacityGb += storageCapacityGb;
+    estimatedMonthlyCostUsd += monthlyCostUsd;
+
+    let status: CheckStatus = 'pass';
+    let bottleneckReason: string | null = null;
+
+    if (node.kind !== 'client' && node.kind !== 'object_storage' && reachableIds.has(node.id)) {
+      if (node.config.replicas <= 1) {
+        singlePointOfFailureIds.push(node.id);
+      }
+    }
+
+    if (utilizationPct > 95) {
+      status = 'fail';
+      bottleneckReason = `Overloaded at ${formatPct(utilizationPct, 0)} capacity (${formatRps(incomingRps)} vs ${formatRps(capacityRps)}).`;
+    } else if (utilizationPct > 75) {
+      status = 'warn';
+      bottleneckReason = `High utilization (${formatPct(utilizationPct, 0)}); latency may spike under bursts.`;
+    } else if (node.kind !== 'client' && !reachableIds.has(node.id)) {
+      status = 'warn';
+      bottleneckReason = 'Not connected to traffic flow.';
+    }
+
+    const metric: NodeSimulationMetric = {
+      nodeId: node.id,
+      label: node.label,
+      kind: node.kind,
+      incomingRps,
+      readRps: load.readRps,
+      writeRps: load.writeRps,
+      capacityRps,
+      utilizationPct,
+      estimatedLatencyMs,
+      storageCapacityGb,
+      availabilityPct,
+      monthlyCostUsd,
+      status,
+      bottleneckReason,
+    };
+    nodeMetrics.push(metric);
+    metricMap.set(node.id, metric);
+  }
+
+  const critical = findCriticalPath(nodes, edges, metricMap, reachableIds);
+  const estimatedP95LatencyMs = Math.round(critical.latencyMs * 1.15);
+
+  let availabilityFactor = 1;
+  for (const nodeId of critical.pathIds) {
+    const metric = metricMap.get(nodeId);
+    if (metric && metric.kind !== 'client') {
+      availabilityFactor *= metric.availabilityPct / 100;
+    }
+  }
+  const estimatedAvailabilityPct = Number((availabilityFactor * 100).toFixed(3));
+  const estimatedBandwidthMbps = (peakTotalRps * req.avgPayloadKb * 8) / 1000;
+
+  const overloadedNodes = nodeMetrics.filter((m) => m.utilizationPct > 95);
+  const nearLimitNodes = nodeMetrics.filter((m) => m.utilizationPct > 75 && m.utilizationPct <= 95);
+  const storageNodes = nodes.filter((n) => COMPONENT_SPECS[n.kind].canStoreData);
+  const hasCdn = nodes.some((n) => n.kind === 'cdn' && reachableIds.has(n.id));
+  const hasQueue = nodes.some((n) => n.kind === 'message_queue' && reachableIds.has(n.id));
+  const hasDisconnected = nodes.some((n) => !reachableIds.has(n.id));
+
+  const checks: RequirementCheck[] = [];
+
+  // 1. Scale / RPS Throughput
+  checks.push({
+    id: 'check-scale',
+    category: 'scale',
+    title: 'Peak Traffic & Scale',
+    status: overloadedNodes.length > 0 ? 'fail' : nearLimitNodes.length > 0 ? 'warn' : 'pass',
+    targetLabel: `${formatRps(peakTotalRps)} peak (${req.peakMultiplier}x)`,
+    actualLabel:
+      overloadedNodes.length > 0
+        ? `${overloadedNodes.length} overloaded node${overloadedNodes.length === 1 ? '' : 's'}`
+        : nearLimitNodes.length > 0
+          ? `${nearLimitNodes.length} near limit (>75%)`
+          : 'All nodes healthy',
+    detail:
+      overloadedNodes.length > 0
+        ? `Bottleneck at ${overloadedNodes.map((n) => n.label).join(', ')}.`
+        : nearLimitNodes.length > 0
+          ? `Watch utilization on ${nearLimitNodes.map((n) => n.label).join(', ')}.`
+          : `All reachable components have headroom at ${formatRps(peakTotalRps)}.`,
+    recommendation:
+      overloadedNodes.length > 0 || nearLimitNodes.length > 0
+        ? 'Increase replica count, raise per-replica RPS capacity, or add a cache / load balancer ahead of the bottleneck.'
+        : 'Current replica sizing handles peak traffic comfortably.',
+    affectedNodeIds: [...overloadedNodes, ...nearLimitNodes].map((n) => n.nodeId),
+  });
+
+  // 2. Data Size / Storage Capacity
+  const storageStatus: CheckStatus =
+    storageNodes.length === 0
+      ? 'fail'
+      : totalStorageCapacityGb >= req.totalDataSizeGb
+        ? totalStorageCapacityGb >= req.totalDataSizeGb * 1.2
+          ? 'pass'
+          : 'warn'
+        : 'fail';
+  checks.push({
+    id: 'check-storage',
+    category: 'storage',
+    title: 'Data Size & Storage Capacity',
+    status: storageStatus,
+    targetLabel: `${formatStorageGb(req.totalDataSizeGb)} required`,
+    actualLabel:
+      storageNodes.length === 0
+        ? 'No storage layer'
+        : `${formatStorageGb(totalStorageCapacityGb)} usable`,
+    detail:
+      storageNodes.length === 0
+        ? 'No persistent database, object storage, or search index is in the architecture.'
+        : totalStorageCapacityGb < req.totalDataSizeGb
+          ? `Short by ${formatStorageGb(req.totalDataSizeGb - totalStorageCapacityGb)}. Remember: non-sharded replicas duplicate data rather than increasing capacity.`
+          : 'Persistent storage capacity covers the required dataset size.',
+    recommendation:
+      storageStatus === 'pass'
+        ? 'Leave at least 20% headroom for index growth and backups.'
+        : 'Enable sharding, increase storage per replica, or add Object Storage for large blobs.',
+    affectedNodeIds: storageNodes.map((n) => n.id),
+  });
+
+  // 3. p95 Latency
+  const latencyStatus: CheckStatus =
+    critical.pathIds.length === 0
+      ? 'warn'
+      : estimatedP95LatencyMs <= req.maxP95LatencyMs
+        ? 'pass'
+        : estimatedP95LatencyMs <= req.maxP95LatencyMs * 1.25
+          ? 'warn'
+          : 'fail';
+  checks.push({
+    id: 'check-latency',
+    category: 'latency',
+    title: 'p95 Latency Budget',
+    status: latencyStatus,
+    targetLabel: `<= ${formatLatencyMs(req.maxP95LatencyMs)}`,
+    actualLabel:
+      critical.pathIds.length === 0 ? 'Unconnected path' : formatLatencyMs(estimatedP95LatencyMs),
+    detail:
+      critical.pathIds.length === 0
+        ? 'Connect traffic sources through compute and data nodes to measure end-to-end latency.'
+        : `Estimated critical path spans ${critical.pathIds.length} hop${critical.pathIds.length === 1 ? '' : 's'} including queueing overhead.`,
+    recommendation:
+      latencyStatus === 'pass'
+        ? 'Latency is within the target SLA.'
+        : 'Add Redis caching/CDN on the read path, reduce sync hops, or scale overloaded nodes.',
+    affectedNodeIds: critical.pathIds,
+  });
+
+  // 4. Availability & SPOF
+  const availStatus: CheckStatus =
+    estimatedAvailabilityPct < req.minAvailabilityPct
+      ? 'fail'
+      : singlePointOfFailureIds.length > 0
+        ? 'warn'
+        : 'pass';
+  checks.push({
+    id: 'check-availability',
+    category: 'availability',
+    title: 'Availability & Fault Tolerance',
+    status: availStatus,
+    targetLabel: `${formatPct(req.minAvailabilityPct, 2)}`,
+    actualLabel:
+      singlePointOfFailureIds.length > 0
+        ? `${formatPct(estimatedAvailabilityPct, 2)} (${singlePointOfFailureIds.length} SPOF)`
+        : formatPct(estimatedAvailabilityPct, 2),
+    detail:
+      singlePointOfFailureIds.length > 0
+        ? `Single-replica components risk downtime: ${singlePointOfFailureIds
+            .map((id) => nodes.find((n) => n.id === id)?.label ?? id)
+            .join(', ')}.`
+        : 'No single points of failure detected on the traffic path.',
+    recommendation:
+      availStatus === 'pass'
+        ? 'Redundancy meets the availability target.'
+        : 'Run at least 2 replicas for every critical routing, compute, cache, and database component.',
+    affectedNodeIds: singlePointOfFailureIds,
+  });
+
+  // 5. Topology rules
+  const topologyIssues: string[] = [];
+  if (hasDisconnected) {
+    topologyIssues.push('One or more components are disconnected from the traffic flow.');
+  }
+  if (req.requireAsyncWrite && !hasQueue) {
+    topologyIssues.push('Async write buffering is required, but no Message Queue is reachable.');
+  }
+  if (req.requireCdnForRead && !hasCdn) {
+    topologyIssues.push('CDN edge caching is required, but no CDN node is reachable.');
+  }
+
+  checks.push({
+    id: 'check-topology',
+    category: 'topology',
+    title: 'Architecture Topology',
+    status:
+      (req.requireAsyncWrite && !hasQueue) || (req.requireCdnForRead && !hasCdn)
+        ? 'fail'
+        : hasDisconnected
+          ? 'warn'
+          : 'pass',
+    targetLabel: 'Connected & policy-compliant',
+    actualLabel: topologyIssues.length === 0 ? 'Valid graph' : `${topologyIssues.length} issue${topologyIssues.length === 1 ? '' : 's'}`,
+    detail:
+      topologyIssues.length === 0
+        ? 'Every component participates in the flow and satisfies required patterns.'
+        : topologyIssues.join(' '),
+    recommendation:
+      topologyIssues.length === 0
+        ? 'Graph structure looks clean.'
+        : 'Connect orphaned components and add required CDN/Queue layers.',
+    affectedNodeIds: nodes.filter((n) => !reachableIds.has(n.id)).map((n) => n.id),
+  });
+
+  // 6. Bandwidth estimate
+  checks.push({
+    id: 'check-bandwidth',
+    category: 'bandwidth',
+    title: 'Network Bandwidth',
+    status: estimatedBandwidthMbps > 10000 ? 'warn' : 'pass',
+    targetLabel: `${req.avgPayloadKb} KB avg payload`,
+    actualLabel: formatBandwidthMbps(estimatedBandwidthMbps),
+    detail: `Peak egress across ${formatRps(peakTotalRps)} is approximately ${formatBandwidthMbps(estimatedBandwidthMbps)}.`,
+    recommendation:
+      estimatedBandwidthMbps > 10000
+        ? 'Enable compression, pagination, and CDN offloading to lower origin egress.'
+        : 'Network bandwidth sits well within standard cloud egress tiers.',
+    affectedNodeIds: [],
+  });
+
+  const passedCount = checks.filter((c) => c.status === 'pass').length;
+  const warnedCount = checks.filter((c) => c.status === 'warn').length;
+  const failedCount = checks.filter((c) => c.status === 'fail').length;
+  const scorePct = Math.round(((passedCount + warnedCount * 0.6) / checks.length) * 100);
+  const overallStatus = worstStatus(checks.map((c) => c.status));
+
+  const summary =
+    overallStatus === 'pass'
+      ? `Architecture passed all ${checks.length} checks (${scorePct}%) at ${formatRps(peakTotalRps)} peak.`
+      : overallStatus === 'warn'
+        ? `Architecture passed with ${warnedCount} warning${warnedCount === 1 ? '' : 's'} (${scorePct}%). Address warnings before scaling further.`
+        : `Architecture failed ${failedCount} requirement${failedCount === 1 ? '' : 's'} (${scorePct}%). Review highlighted bottlenecks and recommendations.`;
+
+  return ok({
+    timestampIso: nowIso,
+    overallStatus,
+    scorePct,
+    passedCount,
+    warnedCount,
+    failedCount,
+    peakTotalRps,
+    effectiveReadRps: peakReadRps,
+    effectiveWriteRps: peakWriteRps,
+    totalStorageCapacityGb,
+    estimatedP95LatencyMs,
+    estimatedAvailabilityPct,
+    estimatedBandwidthMbps,
+    estimatedMonthlyCostUsd,
+    singlePointOfFailureIds,
+    criticalPathNodeIds: critical.pathIds,
+    checks,
+    nodeMetrics,
+    summary,
+  });
+}
