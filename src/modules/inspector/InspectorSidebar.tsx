@@ -333,6 +333,9 @@ export function InspectorSidebar({
                         ].description
                       }
                     </p>
+                    <p className="mt-1.5 rounded bg-indigo-50 px-2 py-1 text-[11px] text-indigo-800 dark:bg-indigo-950/60 dark:text-indigo-200">
+                      Connect this Load Balancer to one or more service nodes. It distributes incoming RPS evenly across connected targets, and each target&apos;s <strong>Replicas</strong> count models the pool of instances behind it (shown as stacked cards).
+                    </p>
                   </div>
                 )}
 

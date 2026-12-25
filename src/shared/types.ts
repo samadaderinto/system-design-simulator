@@ -30,15 +30,29 @@ export type ComponentKind =
   | 'worker'
   | 'zookeeper'
   | 'service_discovery'
-  | 'service_mesh';
+  | 'service_mesh'
+  | 'ingress_controller'
+  | 'secrets_kms'
+  | 'config_flags'
+  | 'connection_pooler'
+  | 'scheduler'
+  | 'metrics_tsdb'
+  | 'tracing'
+  | 'log_aggregator'
+  | 'identity_provider'
+  | 'waf_ddos'
+  | 'k8s_control_plane'
+  | 'id_generator';
 
 export type ComponentCategory =
   | 'entry'
   | 'compute'
+  | 'coordination'
+  | 'security'
+  | 'observability'
   | 'data'
   | 'async'
-  | 'storage'
-  | 'coordination';
+  | 'storage';
 
 export interface ComponentSpec {
   readonly kind: ComponentKind;

@@ -664,6 +664,21 @@ export function WhiteboardCanvas({
                   : 'border-slate-200 hover:border-slate-300 dark:border-slate-700 dark:hover:border-slate-600'
               } ${!isSelected && metric ? statusRingClass(metric.status) : ''}`}
             >
+              {/* Stacked instance layers behind multi-replica nodes */}
+              {node.config.replicas > 1 && node.kind !== 'client' && (
+                <>
+                  <span
+                    aria-hidden="true"
+                    className="pointer-events-none absolute -top-1.5 -right-1.5 -z-10 h-full w-full rounded-xl border border-slate-200 bg-slate-100/90 dark:border-slate-700 dark:bg-slate-800/80"
+                  />
+                  {node.config.replicas >= 3 && (
+                    <span
+                      aria-hidden="true"
+                      className="pointer-events-none absolute -top-3 -right-3 -z-20 h-full w-full rounded-xl border border-slate-200/80 bg-slate-100/60 dark:border-slate-800 dark:bg-slate-800/50"
+                    />
+                  )}
+                </>
+              )}
               <div className="flex items-start gap-2">
                 <span
                   className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-lg ${style.badgeBg}`}
