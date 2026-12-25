@@ -26,6 +26,11 @@ import {
   exportMermaid,
   exportPlantUml,
 } from '../../engines/exporters';
+import {
+  analyzeProducerConsumerLag,
+  generateFailurePlaybooks,
+  REPLICATION_TRADEOFFS,
+} from '../../engines/failureTradeoffEngine';
 import { generateRubricScorecard } from '../../engines/layoutEngine';
 import {
   analyzeTableSchema,
@@ -900,6 +905,117 @@ export function StudioDrawer({
                       );
                     })
                   )}
+                </div>
+              </div>
+
+              {/* Slow Consumer vs Fast Producer Lag */}
+              {(() => {
+                const lagItems = analyzeProducerConsumerLag(diagram, report);
+                if (lagItems.length === 0) return null;
+                return (
+                  <div className="space-y-2">
+                    <h3 className="text-xs font-semibold tracking-wider text-slate-500 uppercase dark:text-slate-400">
+                      Slow Consumer vs Fast Producer Analysis
+                    </h3>
+                    {lagItems.map((item) => (
+                      <div
+                        key={item.queueId}
+                        className={`rounded-xl border p-3 text-xs ${
+                          item.status === 'critical'
+                            ? 'border-rose-300 bg-rose-50 text-rose-900 dark:border-rose-800 dark:bg-rose-950/50 dark:text-rose-200'
+                            : item.status === 'warn'
+                              ? 'border-amber-300 bg-amber-50 text-amber-900 dark:border-amber-800 dark:bg-amber-950/50 dark:text-amber-200'
+                              : 'border-emerald-300 bg-emerald-50 text-emerald-900 dark:border-emerald-800 dark:bg-emerald-950/50 dark:text-emerald-200'
+                        }`}
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-2 font-semibold">
+                          <span>{item.queueLabel}</span>
+                          <span>
+                            Producer: {item.producerRps.toLocaleString()} /s · Consumer:{' '}
+                            {item.consumerRps.toLocaleString()} /s
+                            {item.lagPerSec > 0 ? ` · Lag +${item.lagPerSec.toLocaleString()}/s` : ''}
+                          </span>
+                        </div>
+                        <p className="mt-1 opacity-90">{item.note}</p>
+                      </div>
+                    ))}
+                  </div>
+                );
+              })()}
+
+              {/* Interview What-If Failure Playbooks */}
+              {(() => {
+                const playbooks = generateFailurePlaybooks(diagram, report);
+                if (playbooks.length === 0) return null;
+                return (
+                  <div className="space-y-2">
+                    <h3 className="text-xs font-semibold tracking-wider text-slate-500 uppercase dark:text-slate-400">
+                      Interview &ldquo;What-If&rdquo; Failure Impact (Live)
+                    </h3>
+                    <div className="grid gap-2 md:grid-cols-2">
+                      {playbooks.map((cardItem) => (
+                        <div
+                          key={cardItem.id}
+                          className="rounded-xl border border-slate-200 bg-white p-3 text-xs dark:border-slate-700 dark:bg-slate-900"
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="font-semibold text-slate-900 dark:text-slate-100">
+                              {cardItem.scenario}
+                            </span>
+                            <span
+                              className={`rounded-full px-2 py-0.5 text-[10px] font-semibold uppercase ${
+                                cardItem.severity === 'critical'
+                                  ? 'bg-rose-100 text-rose-800 dark:bg-rose-950 dark:text-rose-200'
+                                  : cardItem.severity === 'warn'
+                                    ? 'bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-200'
+                                    : 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-200'
+                              }`}
+                            >
+                              {cardItem.severity}
+                            </span>
+                          </div>
+                          <p className="mt-1 text-slate-700 dark:text-slate-300">{cardItem.impact}</p>
+                          <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">{cardItem.tradeOff}</p>
+                          <p className="mt-1 text-[11px] font-medium text-indigo-700 dark:text-indigo-300">
+                            Fix: {cardItem.mitigation}
+                          </p>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                );
+              })()}
+
+              {/* Replication Topology Trade-Offs Matrix */}
+              <div>
+                <h3 className="mb-2 text-xs font-semibold tracking-wider text-slate-500 uppercase dark:text-slate-400">
+                  Replication &amp; Sharding Trade-Offs (Master–Slave vs Master–Master vs Leaderless)
+                </h3>
+                <div className="overflow-x-auto rounded-xl border border-slate-200 dark:border-slate-700">
+                  <table className="w-full text-left text-xs">
+                    <thead className="bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-200">
+                      <tr>
+                        <th className="px-3 py-2">Mode</th>
+                        <th className="px-3 py-2">RPO (Data Loss)</th>
+                        <th className="px-3 py-2">RTO (Failover)</th>
+                        <th className="px-3 py-2">Split-Brain</th>
+                        <th className="px-3 py-2">Best For</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
+                      {REPLICATION_TRADEOFFS.map((rep) => (
+                        <tr key={rep.mode} className="bg-white dark:bg-slate-900">
+                          <td className="px-3 py-2 font-semibold text-slate-900 dark:text-slate-100">
+                            {rep.label}
+                          </td>
+                          <td className="px-3 py-2">{rep.rpoLabel}</td>
+                          <td className="px-3 py-2">{rep.rtoLabel}</td>
+                          <td className="px-3 py-2">{rep.splitBrainRisk}</td>
+                          <td className="px-3 py-2 text-slate-600 dark:text-slate-400">{rep.bestFor}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
                 </div>
               </div>
             </div>

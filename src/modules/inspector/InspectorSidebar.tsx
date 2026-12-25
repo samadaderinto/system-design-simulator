@@ -8,6 +8,11 @@ import {
   XCircle,
 } from 'lucide-react';
 import {
+  BACKPRESSURE_LABELS,
+  REPLICATION_BY_MODE,
+  REPLICATION_TRADEOFFS,
+} from '../../engines/failureTradeoffEngine';
+import {
   formatBandwidthMbps,
   formatLatencyMs,
   formatPct,
@@ -25,6 +30,10 @@ import {
 } from '../../shared/architectureProfiles';
 import { COMPONENT_SPECS } from '../../shared/catalog';
 import type { WorkspaceTab } from '../../shared/stateMachines';
+import type {
+  BackpressureStrategy,
+  ReplicationMode,
+} from '../../shared/extendedTypes';
 import type {
   ArchitectureNode,
   CheckStatus,
@@ -536,6 +545,83 @@ export function InspectorSidebar({
                         )}
                       </>
                     )}
+
+                    {(selectedNode.kind === 'database_sql' ||
+                      selectedNode.kind === 'database_nosql') && (
+                      <div>
+                        <label
+                          htmlFor="inspector-replication-mode"
+                          className="mb-1 block text-xs font-medium text-slate-700 dark:text-slate-300"
+                        >
+                          Replication Topology
+                        </label>
+                        <select
+                          id="inspector-replication-mode"
+                          value={
+                            selectedNode.config.replicationMode ??
+                            (selectedNode.kind === 'database_nosql'
+                              ? 'leaderless'
+                              : 'single_leader_async')
+                          }
+                          onChange={(e) =>
+                            onUpdateNodeConfig(selectedNode.id, {
+                              replicationMode: e.target.value as ReplicationMode,
+                            })
+                          }
+                          className={inputClass}
+                        >
+                          {REPLICATION_TRADEOFFS.map((rep) => (
+                            <option key={rep.mode} value={rep.mode}>
+                              {rep.label}
+                            </option>
+                          ))}
+                        </select>
+                        {(() => {
+                          const mode: ReplicationMode =
+                            selectedNode.config.replicationMode ??
+                            (selectedNode.kind === 'database_nosql'
+                              ? 'leaderless'
+                              : 'single_leader_async');
+                          const info = REPLICATION_BY_MODE[mode];
+                          return (
+                            <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
+                              <strong>RPO:</strong> {info.rpoLabel} · <strong>Split-brain:</strong>{' '}
+                              {info.splitBrainRisk}
+                            </p>
+                          );
+                        })()}
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {selectedNode.kind === 'message_queue' && (
+                  <div className="space-y-2 rounded-lg border border-slate-200 bg-slate-50 p-3 dark:border-slate-700 dark:bg-slate-800/40">
+                    <label
+                      htmlFor="inspector-backpressure"
+                      className="block text-xs font-medium text-slate-700 dark:text-slate-300"
+                    >
+                      Slow-Consumer Backpressure
+                    </label>
+                    <select
+                      id="inspector-backpressure"
+                      value={selectedNode.config.backpressure ?? 'buffer_disk'}
+                      onChange={(e) =>
+                        onUpdateNodeConfig(selectedNode.id, {
+                          backpressure: e.target.value as BackpressureStrategy,
+                        })
+                      }
+                      className={inputClass}
+                    >
+                      {(Object.keys(BACKPRESSURE_LABELS) as BackpressureStrategy[]).map((bp) => (
+                        <option key={bp} value={bp}>
+                          {BACKPRESSURE_LABELS[bp].label}
+                        </option>
+                      ))}
+                    </select>
+                    <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                      {BACKPRESSURE_LABELS[selectedNode.config.backpressure ?? 'buffer_disk'].note}
+                    </p>
                   </div>
                 )}
 
