@@ -47,7 +47,9 @@ export type ComponentKind =
   | 'batch_processor'
   | 'stream_processor'
   | 'cdc_connector'
-  | 'block_storage';
+  | 'block_storage'
+  | 'forward_proxy'
+  | 'reverse_proxy';
 
 export type ComponentCategory =
   | 'entry'

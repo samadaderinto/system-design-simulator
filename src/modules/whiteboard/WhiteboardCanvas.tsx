@@ -505,6 +505,16 @@ export function WhiteboardCanvas({
             >
               <polygon points="0 0, 10 4, 0 8" className="fill-emerald-500 dark:fill-emerald-400" />
             </marker>
+            <marker
+              id="arrow-return"
+              markerWidth="9"
+              markerHeight="7"
+              refX="1"
+              refY="3.5"
+              orient="auto"
+            >
+              <polygon points="9 0, 0 3.5, 9 7" className="fill-sky-500/80 dark:fill-sky-400/80" />
+            </marker>
           </defs>
 
           {edges.map((edge) => {
@@ -530,6 +540,10 @@ export function WhiteboardCanvas({
                 ? 'url(#arrow-critical)'
                 : 'url(#arrow-default)';
 
+            const isSyncRoundTrip =
+              edge.protocol !== 'Async Queue' &&
+              edge.protocol !== 'CDC (Debezium)' &&
+              edge.protocol !== 'Webhook';
             const targetMetric = metricByNodeId.get(edge.targetId);
             const flowRps = targetMetric?.incomingRps ?? 0;
             const showParticles = report !== null && flowRps > 0;
@@ -568,13 +582,14 @@ export function WhiteboardCanvas({
                   fill="none"
                   strokeWidth={isSelected ? 3 : 2}
                   strokeDasharray={edge.protocol === 'Async Queue' ? '6 4' : undefined}
+                  markerStart={isSyncRoundTrip ? 'url(#arrow-return)' : undefined}
                   markerEnd={markerEnd}
                   className={`pointer-events-none ${strokeClass}`}
                 />
                 {showParticles && (
                   <g className="traffic-particles pointer-events-none" data-testid={`edge-particles-${edge.id}`}>
                     {[0, 0.5].map((offset) => (
-                      <circle key={offset} r={3.5} className={particleColorClass}>
+                      <circle key={`req-${offset}`} r={3.5} className={particleColorClass}>
                         <animateMotion
                           dur={`${durationSec.toFixed(2)}s`}
                           begin={`-${(durationSec * offset).toFixed(2)}s`}
@@ -583,6 +598,18 @@ export function WhiteboardCanvas({
                         />
                       </circle>
                     ))}
+                    {isSyncRoundTrip && (
+                      <circle r={3} className="fill-sky-400 dark:fill-sky-300" data-testid={`edge-return-particle-${edge.id}`}>
+                        <animateMotion
+                          dur={`${(durationSec * 1.1).toFixed(2)}s`}
+                          repeatCount="indefinite"
+                          keyPoints="1;0"
+                          keyTimes="0;1"
+                          calcMode="linear"
+                          path={d}
+                        />
+                      </circle>
+                    )}
                   </g>
                 )}
                 <foreignObject x={midX - 64} y={midY - 14} width={128} height={28}>

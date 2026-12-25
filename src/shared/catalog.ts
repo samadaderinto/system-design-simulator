@@ -631,6 +631,42 @@ export const COMPONENT_SPECS: Readonly<Record<ComponentKind, ComponentSpec>> = {
     isAsync: false,
     isEntryPoint: false,
   },
+  forward_proxy: {
+    kind: 'forward_proxy',
+    displayName: 'Forward Proxy',
+    shortName: 'Fwd Proxy',
+    category: 'entry',
+    description: 'Client/egress proxy masking client IPs, filtering outbound traffic, and caching external calls (Squid / Envoy Egress).',
+    defaultReplicas: 2,
+    defaultRpsPerReplica: 30000,
+    defaultLatencyMs: 4,
+    defaultStorageGbPerReplica: 64,
+    defaultAvailabilityPct: 99.95,
+    defaultCacheHitRate: 0.25,
+    defaultCostPerReplicaUsd: 40,
+    canCache: true,
+    canStoreData: false,
+    isAsync: false,
+    isEntryPoint: false,
+  },
+  reverse_proxy: {
+    kind: 'reverse_proxy',
+    displayName: 'Reverse Proxy',
+    shortName: 'Rev Proxy',
+    category: 'entry',
+    description: 'Sits in front of origins for TLS termination, compression, response caching, and hiding backend IPs (NGINX / HAProxy / Caddy).',
+    defaultReplicas: 2,
+    defaultRpsPerReplica: 45000,
+    defaultLatencyMs: 3,
+    defaultStorageGbPerReplica: 32,
+    defaultAvailabilityPct: 99.95,
+    defaultCacheHitRate: 0.3,
+    defaultCostPerReplicaUsd: 45,
+    canCache: true,
+    canStoreData: false,
+    isAsync: false,
+    isEntryPoint: false,
+  },
 };
 
 export const COMPONENT_LIST: readonly ComponentSpec[] = Object.values(COMPONENT_SPECS);
@@ -694,6 +730,12 @@ export function createDefaultNodeConfig(kind: ComponentKind): NodeConfig {
   }
   if (kind === 'block_storage') {
     return { ...base, toolId: 'aws_ebs', shardingStrategy: 'hash', shardCount: spec.defaultReplicas };
+  }
+  if (kind === 'forward_proxy') {
+    return { ...base, toolId: 'squid_proxy' };
+  }
+  if (kind === 'reverse_proxy') {
+    return { ...base, toolId: 'haproxy' };
   }
 
   return base;

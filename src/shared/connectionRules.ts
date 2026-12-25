@@ -118,24 +118,38 @@ export function evaluateConnection(
     }
   }
 
-  // 2. Load Balancer / Ingress should sit in front of compute/routing/gateway/mesh, not raw DBs/caches
-  if (source === 'load_balancer' || source === 'ingress_controller') {
+  // 2. Load Balancer / Ingress / Reverse Proxy should sit in front of compute/routing/gateway/mesh, not raw DBs/caches
+  if (
+    source === 'load_balancer' ||
+    source === 'ingress_controller' ||
+    source === 'reverse_proxy'
+  ) {
     if (target === 'database_sql' || target === 'database_nosql' || target === 'cache') {
       return {
         level: 'invalid',
         defaultProtocol,
-        reason: 'An L7 Load Balancer / Ingress does not sit directly in front of databases or Redis caches.',
-        suggestion: 'Route Load Balancer → App Service (or API Gateway / Service Mesh), then connect services to data stores.',
+        reason: 'An L7 Load Balancer / Ingress / Reverse Proxy does not sit directly in front of databases or Redis caches.',
+        suggestion: 'Route to App Service, API Gateway, or Service Mesh first, then connect services to data stores.',
       };
     }
     if (target === 'message_queue' || target === 'worker') {
       return {
         level: 'warn',
         defaultProtocol,
-        reason: 'Load Balancers rarely route user HTTP traffic straight to background queues or workers.',
+        reason: 'Load Balancers and Reverse Proxies rarely route user HTTP traffic straight to background queues or workers.',
         suggestion: 'Put an App Service or API Gateway in front to validate and publish messages.',
       };
     }
+  }
+
+  // 2b. Forward Proxy sits on the client/egress side — never directly in front of internal DBs
+  if (source === 'forward_proxy' && (DATA_STORES.has(target) || target === 'message_queue')) {
+    return {
+      level: 'invalid',
+      defaultProtocol,
+      reason: 'A Forward Proxy routes outbound client traffic to edge/external services, not directly to internal databases or queues.',
+      suggestion: 'Route Forward Proxy → DNS, CDN, Reverse Proxy, Load Balancer, or API Gateway.',
+    };
   }
 
   // 3. Connection Pooler only belongs in front of SQL databases

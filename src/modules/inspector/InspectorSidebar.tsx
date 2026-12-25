@@ -971,11 +971,16 @@ export function InspectorSidebar({
                     </div>
                   </div>
                   <div className="rounded-lg border border-slate-200 bg-slate-50 p-2.5 dark:border-slate-800 dark:bg-slate-800/40">
-                    <div className="text-[10px] text-slate-500 dark:text-slate-400">Est. p50 / p95 / p99</div>
+                    <div className="text-[10px] text-slate-500 dark:text-slate-400">
+                      Est. RTT p50 / p95 / p99
+                    </div>
                     <div className="text-xs font-semibold text-slate-900 dark:text-slate-100">
                       {formatLatencyMs(report.estimatedP50LatencyMs ?? report.estimatedP95LatencyMs)} /{' '}
                       {formatLatencyMs(report.estimatedP95LatencyMs)} /{' '}
                       {formatLatencyMs(report.estimatedP99LatencyMs ?? report.estimatedP95LatencyMs)}
+                    </div>
+                    <div className="mt-0.5 text-[9px] text-slate-500 dark:text-slate-400">
+                      Full request → response round-trip
                     </div>
                   </div>
                   <div className="rounded-lg border border-slate-200 bg-slate-50 p-2.5 dark:border-slate-800 dark:bg-slate-800/40">

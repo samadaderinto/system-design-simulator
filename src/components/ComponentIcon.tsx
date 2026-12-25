@@ -211,6 +211,16 @@ export const COMPONENT_STYLES: Readonly<Record<ComponentKind, ComponentStyle>> =
     badgeBg: 'bg-zinc-200 dark:bg-zinc-800',
     iconColor: 'text-zinc-700 dark:text-zinc-300',
   },
+  forward_proxy: {
+    icon: Waypoints,
+    badgeBg: 'bg-amber-100 dark:bg-amber-950/70',
+    iconColor: 'text-amber-700 dark:text-amber-300',
+  },
+  reverse_proxy: {
+    icon: Repeat2,
+    badgeBg: 'bg-indigo-100 dark:bg-indigo-950/70',
+    iconColor: 'text-indigo-700 dark:text-indigo-300',
+  },
 };
 
 interface ComponentIconProps {

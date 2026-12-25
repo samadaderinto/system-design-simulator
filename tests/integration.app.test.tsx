@@ -31,6 +31,7 @@ describe('System Design Simulator integration', () => {
     expect(screen.getByTestId('check-latency')).toBeInTheDocument();
     expect(screen.getByTestId('check-availability')).toBeInTheDocument();
     expect(screen.getAllByTestId(/^edge-particles-/).length).toBeGreaterThan(0);
+    expect(screen.getAllByTestId(/^edge-return-particle-/).length).toBeGreaterThan(0);
   });
 
   it('closes and reopens both sidebars while preserving the diagram', () => {

@@ -15,6 +15,8 @@ describe('connectionRules', () => {
     expect(evaluateConnection('connection_pooler', 'database_nosql').level).toBe('invalid');
     expect(evaluateConnection('dns', 'database_sql').level).toBe('invalid');
     expect(evaluateConnection('database_sql', 'client').level).toBe('invalid');
+    expect(evaluateConnection('forward_proxy', 'database_sql').level).toBe('invalid');
+    expect(evaluateConnection('reverse_proxy', 'database_sql').level).toBe('invalid');
   });
 
   it('accepts realistic production connections and picks sensible protocols', () => {
