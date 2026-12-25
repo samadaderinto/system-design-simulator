@@ -530,6 +530,17 @@ export function WhiteboardCanvas({
                 ? 'url(#arrow-critical)'
                 : 'url(#arrow-default)';
 
+            const targetMetric = metricByNodeId.get(edge.targetId);
+            const flowRps = targetMetric?.incomingRps ?? 0;
+            const showParticles = report !== null && flowRps > 0;
+            const durationSec = Math.max(0.7, Math.min(3.2, 3.2 - Math.log10(Math.max(10, flowRps)) * 0.45));
+            const particleColorClass =
+              targetMetric?.status === 'fail'
+                ? 'fill-rose-500 dark:fill-rose-400'
+                : targetMetric?.status === 'warn'
+                  ? 'fill-amber-500 dark:fill-amber-400'
+                  : 'fill-emerald-500 dark:fill-emerald-400';
+
             return (
               <g
                 key={edge.id}
@@ -560,6 +571,20 @@ export function WhiteboardCanvas({
                   markerEnd={markerEnd}
                   className={`pointer-events-none ${strokeClass}`}
                 />
+                {showParticles && (
+                  <g className="traffic-particles pointer-events-none" data-testid={`edge-particles-${edge.id}`}>
+                    {[0, 0.5].map((offset) => (
+                      <circle key={offset} r={3.5} className={particleColorClass}>
+                        <animateMotion
+                          dur={`${durationSec.toFixed(2)}s`}
+                          begin={`-${(durationSec * offset).toFixed(2)}s`}
+                          repeatCount="indefinite"
+                          path={d}
+                        />
+                      </circle>
+                    ))}
+                  </g>
+                )}
                 <foreignObject x={midX - 64} y={midY - 14} width={128} height={28}>
                   <div
                     onPointerDown={(e) => e.stopPropagation()}
