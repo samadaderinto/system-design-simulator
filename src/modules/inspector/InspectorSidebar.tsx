@@ -62,7 +62,7 @@ interface InspectorSidebarProps {
   readonly onDeleteNode: (nodeId: string) => void;
   readonly onUpdateEdge: (
     edgeId: string,
-    patch: Partial<Pick<ConnectionEdge, 'label' | 'protocol'>>,
+    patch: Partial<Pick<ConnectionEdge, 'label' | 'protocol' | 'payloadSchema'>>,
   ) => void;
   readonly onDeleteEdge: (edgeId: string) => void;
   readonly onUpdateRequirements: (patch: Partial<SystemRequirements>) => void;
@@ -715,6 +715,26 @@ export function InspectorSidebar({
                       </option>
                     ))}
                   </select>
+                </div>
+                <div>
+                  <label
+                    htmlFor="inspector-edge-payload"
+                    className="mb-1 block text-xs font-medium text-slate-700 dark:text-slate-300"
+                  >
+                    Event / API Payload Callout
+                  </label>
+                  <textarea
+                    id="inspector-edge-payload"
+                    rows={4}
+                    placeholder={'NotificationEvent {\n  document_id\n  source_timestamp\n}'}
+                    value={selectedEdge.payloadSchema ?? ''}
+                    onChange={(e) =>
+                      onUpdateEdge(selectedEdge.id, {
+                        payloadSchema: e.target.value,
+                      })
+                    }
+                    className={`${inputClass} font-mono text-[11px]`}
+                  />
                 </div>
               </div>
             ) : (

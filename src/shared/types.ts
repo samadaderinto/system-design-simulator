@@ -42,7 +42,12 @@ export type ComponentKind =
   | 'identity_provider'
   | 'waf_ddos'
   | 'k8s_control_plane'
-  | 'id_generator';
+  | 'id_generator'
+  | 'data_warehouse'
+  | 'batch_processor'
+  | 'stream_processor'
+  | 'cdc_connector'
+  | 'block_storage';
 
 export type ComponentCategory =
   | 'entry'
@@ -52,6 +57,7 @@ export type ComponentCategory =
   | 'observability'
   | 'data'
   | 'async'
+  | 'pipelines'
   | 'storage';
 
 export interface ComponentSpec {
@@ -181,6 +187,7 @@ export interface ConnectionEdge {
   readonly targetId: string;
   readonly label: string;
   readonly protocol: EdgeProtocol;
+  readonly payloadSchema?: string;
 }
 
 export interface CanvasNote {
@@ -188,6 +195,17 @@ export interface CanvasNote {
   readonly text: string;
   readonly x: number;
   readonly y: number;
+}
+
+export type HttpMethod = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
+
+export interface ApiEndpoint {
+  readonly id: string;
+  readonly method: HttpMethod;
+  readonly path: string;
+  readonly description: string;
+  readonly requestPayload: string;
+  readonly responsePayload: string;
 }
 
 export interface DiagramState {
@@ -199,6 +217,7 @@ export interface DiagramState {
   readonly notes: readonly CanvasNote[];
   readonly clusters?: readonly ClusterZone[];
   readonly schemas?: readonly TableSchema[];
+  readonly apiEndpoints?: readonly ApiEndpoint[];
   readonly killedNodeIds?: readonly string[];
   readonly killedClusterIds?: readonly string[];
   readonly requirements: SystemRequirements;
@@ -216,6 +235,7 @@ export interface SystemRequirements {
   readonly requireAsyncWrite: boolean;
   readonly requireCdnForRead: boolean;
   readonly maxMonthlyCostUsd?: number;
+  readonly maxFreshnessSec?: number;
   readonly requireIdempotency?: boolean;
   readonly requireEncryption?: boolean;
 }
@@ -231,7 +251,8 @@ export type CheckCategory =
   | 'bandwidth'
   | 'concurrency'
   | 'cost'
-  | 'chaos';
+  | 'chaos'
+  | 'freshness';
 
 export interface RequirementCheck {
   readonly id: string;

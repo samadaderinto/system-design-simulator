@@ -162,4 +162,17 @@ describe('System Design Simulator integration', () => {
     fireEvent.change(meshSelect, { target: { value: 'linkerd' } });
     expect(screen.getByText('Linkerd', { selector: 'span' })).toBeInTheDocument();
   });
+
+  it('adds Block Storage and creates an API endpoint with sample JSON payload', () => {
+    render(<App />);
+    fireEvent.click(screen.getByRole('button', { name: /Block Storage/i }));
+    expect(screen.getByText('AWS EBS (gp3/io2)', { selector: 'span' })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Open Studio' }));
+    fireEvent.click(screen.getByRole('button', { name: 'API Design' }));
+    fireEvent.click(screen.getByRole('button', { name: '+ Sample POST /events' }));
+
+    expect(screen.getByDisplayValue('/api/v1/events')).toBeInTheDocument();
+    expect(screen.getAllByDisplayValue(/wefrf432/)).toHaveLength(2);
+  });
 });

@@ -48,9 +48,15 @@ import {
   INTERVIEW_FLASHCARDS,
   INTERVIEW_SCENARIOS,
 } from '../../shared/interviewScenarios';
-import type { DiagramState, SimulationReport, SystemRequirements } from '../../shared/types';
+import type {
+  ApiEndpoint,
+  DiagramState,
+  HttpMethod,
+  SimulationReport,
+  SystemRequirements,
+} from '../../shared/types';
 
-export type StudioTab = 'schema' | 'calculators' | 'interview' | 'chaos' | 'export';
+export type StudioTab = 'schema' | 'api' | 'calculators' | 'interview' | 'chaos' | 'export';
 
 interface StudioDrawerProps {
   readonly isOpen: boolean;
@@ -60,6 +66,7 @@ interface StudioDrawerProps {
   readonly onTabChange: (tab: StudioTab) => void;
   readonly onClose: () => void;
   readonly onUpdateSchemas: (schemas: readonly TableSchema[]) => void;
+  readonly onUpdateApiEndpoints: (endpoints: readonly ApiEndpoint[]) => void;
   readonly onApplyRequirements: (patch: Partial<SystemRequirements>) => void;
   readonly onToggleKillNode: (nodeId: string) => void;
   readonly onToggleKillCluster: (clusterId: string) => void;
@@ -91,6 +98,7 @@ export function StudioDrawer({
   onTabChange,
   onClose,
   onUpdateSchemas,
+  onUpdateApiEndpoints,
   onApplyRequirements,
   onToggleKillNode,
   onToggleKillCluster,
@@ -196,6 +204,7 @@ export function StudioDrawer({
 
   const tabs: readonly { readonly id: StudioTab; readonly label: string; readonly icon: typeof Database }[] = [
     { id: 'schema', label: 'DB Schema', icon: Database },
+    { id: 'api', label: 'API Design', icon: FileCode2 },
     { id: 'calculators', label: 'Calculators & Polling', icon: Calculator },
     { id: 'interview', label: 'Interview (25)', icon: BookOpen },
     { id: 'chaos', label: 'Chaos & Scale', icon: Flame },
@@ -520,6 +529,181 @@ export function StudioDrawer({
             </div>
           )}
 
+          {/* API DESIGN STUDIO */}
+          {activeTab === 'api' && (() => {
+            const endpoints = diagram.apiEndpoints ?? [];
+            const addEndpoint = (sample?: boolean): void => {
+              const next: ApiEndpoint = sample
+                ? {
+                    id: `ep-${Date.now().toString(36)}`,
+                    method: 'POST',
+                    path: '/api/v1/events',
+                    description: 'Ingest user event payload into pipeline',
+                    requestPayload: JSON.stringify(
+                      { name: 'samad', eventId: 'wefrf432', userid: '3423323' },
+                      null,
+                      2,
+                    ),
+                    responsePayload: JSON.stringify({ status: 'accepted', eventId: 'wefrf432' }, null, 2),
+                  }
+                : {
+                    id: `ep-${Date.now().toString(36)}`,
+                    method: 'GET',
+                    path: '/api/v1/resource/:id',
+                    description: '',
+                    requestPayload: '{}',
+                    responsePayload: '{}',
+                  };
+              onUpdateApiEndpoints([...endpoints, next]);
+            };
+            const methods: readonly HttpMethod[] = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'];
+
+            return (
+              <div className="space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h2 className="text-base font-semibold text-slate-900 dark:text-slate-100">
+                      API Design &amp; Payload Contracts
+                    </h2>
+                    <p className="text-xs text-slate-500 dark:text-slate-400">
+                      Define REST endpoints with sample JSON request and response payloads for system design interviews.
+                    </p>
+                  </div>
+                  <div className="flex gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => addEndpoint(false)}
+                      className="inline-flex items-center gap-1 rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-indigo-500"
+                    >
+                      <Plus className="h-3.5 w-3.5" /> Add Endpoint
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => addEndpoint(true)}
+                      className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
+                    >
+                      + Sample POST /events
+                    </button>
+                  </div>
+                </div>
+
+                {endpoints.length === 0 && (
+                  <div className="rounded-xl border border-dashed border-slate-300 p-8 text-center text-xs text-slate-500 dark:border-slate-700 dark:text-slate-400">
+                    No endpoints defined yet. Click <strong>Add Endpoint</strong> or load <strong>+ Sample POST /events</strong>.
+                  </div>
+                )}
+
+                <div className="space-y-3">
+                  {endpoints.map((ep) => (
+                    <div
+                      key={ep.id}
+                      className="rounded-xl border border-slate-200 bg-slate-50/70 p-4 dark:border-slate-700 dark:bg-slate-800/40"
+                    >
+                      <div className="mb-3 flex flex-wrap items-center gap-2">
+                        <select
+                          aria-label="HTTP Method"
+                          value={ep.method}
+                          onChange={(e) =>
+                            onUpdateApiEndpoints(
+                              endpoints.map((item) =>
+                                item.id === ep.id
+                                  ? { ...item, method: e.target.value as HttpMethod }
+                                  : item,
+                              ),
+                            )
+                          }
+                          className="rounded-lg border border-slate-300 bg-white px-2 py-1 text-xs font-bold text-indigo-700 dark:border-slate-600 dark:bg-slate-900 dark:text-indigo-300"
+                        >
+                          {methods.map((m) => (
+                            <option key={m} value={m}>
+                              {m}
+                            </option>
+                          ))}
+                        </select>
+                        <input
+                          type="text"
+                          aria-label="Endpoint path"
+                          value={ep.path}
+                          onChange={(e) =>
+                            onUpdateApiEndpoints(
+                              endpoints.map((item) =>
+                                item.id === ep.id ? { ...item, path: e.target.value } : item,
+                              ),
+                            )
+                          }
+                          className="flex-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1 font-mono text-xs text-slate-900 dark:border-slate-600 dark:bg-slate-900 dark:text-slate-100"
+                        />
+                        <button
+                          type="button"
+                          aria-label={`Delete endpoint ${ep.path}`}
+                          onClick={() =>
+                            onUpdateApiEndpoints(endpoints.filter((item) => item.id !== ep.id))
+                          }
+                          className="rounded p-1 text-rose-600 hover:bg-rose-50 dark:text-rose-400 dark:hover:bg-rose-950/60"
+                        >
+                          <Trash2 className="h-4 w-4" />
+                        </button>
+                      </div>
+                      <input
+                        type="text"
+                        placeholder="Short description..."
+                        value={ep.description}
+                        onChange={(e) =>
+                          onUpdateApiEndpoints(
+                            endpoints.map((item) =>
+                              item.id === ep.id ? { ...item, description: e.target.value } : item,
+                            ),
+                          )
+                        }
+                        className={`${inputCls} mb-3`}
+                      />
+                      <div className="grid gap-3 md:grid-cols-2">
+                        <div>
+                          <label className="mb-1 block text-[11px] font-medium text-slate-600 dark:text-slate-300">
+                            Request Payload (JSON)
+                          </label>
+                          <textarea
+                            rows={4}
+                            value={ep.requestPayload}
+                            onChange={(e) =>
+                              onUpdateApiEndpoints(
+                                endpoints.map((item) =>
+                                  item.id === ep.id
+                                    ? { ...item, requestPayload: e.target.value }
+                                    : item,
+                                ),
+                              )
+                            }
+                            className={`${inputCls} font-mono text-[11px]`}
+                          />
+                        </div>
+                        <div>
+                          <label className="mb-1 block text-[11px] font-medium text-slate-600 dark:text-slate-300">
+                            Response Payload (JSON)
+                          </label>
+                          <textarea
+                            rows={4}
+                            value={ep.responsePayload}
+                            onChange={(e) =>
+                              onUpdateApiEndpoints(
+                                endpoints.map((item) =>
+                                  item.id === ep.id
+                                    ? { ...item, responsePayload: e.target.value }
+                                    : item,
+                                ),
+                              )
+                            }
+                            className={`${inputCls} font-mono text-[11px]`}
+                          />
+                        </div>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            );
+          })()}
+
           {/* CALCULATORS & POLLING TAX */}
           {activeTab === 'calculators' && (
             <div className="space-y-5">
@@ -630,6 +814,50 @@ export function StudioDrawer({
                           <td className="px-3 py-2 text-slate-600 dark:text-slate-400">{row.recommendedFor}</td>
                         </tr>
                       ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+
+              {/* Streaming CDC vs Batch Spark Trade-Off Comparison */}
+              <div>
+                <h3 className="mb-2 text-xs font-semibold tracking-wider text-slate-500 uppercase dark:text-slate-400">
+                  Pre-Computed Documents: Streaming (CDC + Flink) vs. Batch (Warehouse + Spark)
+                </h3>
+                <div className="overflow-x-auto rounded-xl border border-slate-200 dark:border-slate-700">
+                  <table className="w-full text-left text-xs">
+                    <thead className="bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-200">
+                      <tr>
+                        <th className="px-3 py-2">Lane</th>
+                        <th className="px-3 py-2">Data Freshness</th>
+                        <th className="px-3 py-2">Compute Pattern</th>
+                        <th className="px-3 py-2">Backfill Ease</th>
+                        <th className="px-3 py-2">Main Risk</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
+                      <tr className="bg-white dark:bg-slate-900">
+                        <td className="px-3 py-2 font-semibold text-emerald-700 dark:text-emerald-300">
+                          Streaming (CDC → Kafka → Flink)
+                        </td>
+                        <td className="px-3 py-2">Seconds (~1–10 s)</td>
+                        <td className="px-3 py-2">Continuous event-driven</td>
+                        <td className="px-3 py-2">Harder (replay retention)</td>
+                        <td className="px-3 py-2 text-slate-600 dark:text-slate-400">
+                          Out-of-order events, idempotency, consumer lag
+                        </td>
+                      </tr>
+                      <tr className="bg-white dark:bg-slate-900">
+                        <td className="px-3 py-2 font-semibold text-amber-700 dark:text-amber-300">
+                          Batch (Warehouse → Spark)
+                        </td>
+                        <td className="px-3 py-2">Hours (hourly / nightly)</td>
+                        <td className="px-3 py-2">Scheduled burst cluster</td>
+                        <td className="px-3 py-2">Very easy (re-run DAG)</td>
+                        <td className="px-3 py-2 text-slate-600 dark:text-slate-400">
+                          Stale reads until next batch finishes
+                        </td>
+                      </tr>
                     </tbody>
                   </table>
                 </div>

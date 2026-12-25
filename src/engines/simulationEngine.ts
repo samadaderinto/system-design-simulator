@@ -777,6 +777,43 @@ export function runSimulation(
     });
   }
 
+  // 10. Data Freshness / Staleness SLA & Out-of-order streaming sinks
+  const hasStreamProc = nodes.some(
+    (n) => n.kind === 'stream_processor' || n.kind === 'cdc_connector',
+  );
+  const hasBatchProc = nodes.some((n) => n.kind === 'batch_processor');
+  const unsafeStreamSink = nodes.filter(
+    (n) =>
+      n.kind === 'stream_processor' &&
+      !(n.config.patterns ?? []).includes('idempotency_keys'),
+  );
+  if (req.maxFreshnessSec !== undefined || unsafeStreamSink.length > 0) {
+    const estimatedFreshnessSec = hasStreamProc ? 5 : hasBatchProc ? 3600 : 1;
+    const staleViolation =
+      req.maxFreshnessSec !== undefined && estimatedFreshnessSec > req.maxFreshnessSec;
+    checks.push({
+      id: 'check-freshness',
+      category: 'freshness',
+      title: 'Data Freshness & Out-of-Order Sinks',
+      status: staleViolation ? 'fail' : unsafeStreamSink.length > 0 ? 'warn' : 'pass',
+      targetLabel:
+        req.maxFreshnessSec !== undefined ? `<= ${req.maxFreshnessSec}s lag` : 'Idempotent sinks',
+      actualLabel: staleViolation
+        ? `~${estimatedFreshnessSec}s (batch lag)`
+        : unsafeStreamSink.length > 0
+          ? `${unsafeStreamSink.length} non-idempotent processor(s)`
+          : `~${estimatedFreshnessSec}s`,
+      detail: staleViolation
+        ? 'Batch-only pipeline cannot meet the freshness SLA without a CDC / Streaming lane.'
+        : unsafeStreamSink.length > 0
+          ? 'Stream processor writes without Idempotency Keys — out-of-order retries may overwrite newer documents.'
+          : 'Pipeline meets freshness SLA and protects sinks from out-of-order events.',
+      recommendation:
+        'Add a CDC Connector + Stream Processor (Flink/Kafka Streams) for low staleness and enable Idempotency Keys on sink writers.',
+      affectedNodeIds: unsafeStreamSink.map((n) => n.id),
+    });
+  }
+
   const estimatedP50LatencyMs = Math.round(critical.latencyMs * 0.78);
   const estimatedP99LatencyMs = Math.round(critical.latencyMs * 1.65);
   const hasSql = nodes.some((n) => n.kind === 'database_sql');

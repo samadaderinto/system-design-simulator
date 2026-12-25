@@ -14,6 +14,7 @@ export const COMPONENT_CATEGORY_LABELS: Readonly<Record<ComponentCategory, strin
   observability: 'Observability & Ops',
   data: 'Databases & Caching',
   async: 'Queues & Workers',
+  pipelines: 'Streaming & Batch',
   storage: 'Storage & Search',
 };
 
@@ -540,6 +541,96 @@ export const COMPONENT_SPECS: Readonly<Record<ComponentKind, ComponentSpec>> = {
     isAsync: true,
     isEntryPoint: false,
   },
+  cdc_connector: {
+    kind: 'cdc_connector',
+    displayName: 'CDC Connector',
+    shortName: 'CDC',
+    category: 'pipelines',
+    description: 'Streams DB row mutations from WAL/binlog into Kafka (Debezium / DMS).',
+    defaultReplicas: 2,
+    defaultRpsPerReplica: 25000,
+    defaultLatencyMs: 8,
+    defaultStorageGbPerReplica: 0,
+    defaultAvailabilityPct: 99.95,
+    defaultCacheHitRate: 0,
+    defaultCostPerReplicaUsd: 65,
+    canCache: false,
+    canStoreData: false,
+    isAsync: true,
+    isEntryPoint: false,
+  },
+  stream_processor: {
+    kind: 'stream_processor',
+    displayName: 'Stream Processor',
+    shortName: 'Stream',
+    category: 'pipelines',
+    description: 'Stateful real-time joins, enrichment, and windowed transforms (Flink / Kafka Streams).',
+    defaultReplicas: 4,
+    defaultRpsPerReplica: 18000,
+    defaultLatencyMs: 15,
+    defaultStorageGbPerReplica: 500,
+    defaultAvailabilityPct: 99.95,
+    defaultCacheHitRate: 0,
+    defaultCostPerReplicaUsd: 145,
+    canCache: false,
+    canStoreData: false,
+    isAsync: true,
+    isEntryPoint: false,
+  },
+  batch_processor: {
+    kind: 'batch_processor',
+    displayName: 'Batch Processor',
+    shortName: 'Batch',
+    category: 'pipelines',
+    description: 'Scheduled large-scale joins and document backfills (Apache Spark / dbt).',
+    defaultReplicas: 4,
+    defaultRpsPerReplica: 12000,
+    defaultLatencyMs: 45,
+    defaultStorageGbPerReplica: 2000,
+    defaultAvailabilityPct: 99.9,
+    defaultCacheHitRate: 0,
+    defaultCostPerReplicaUsd: 130,
+    canCache: false,
+    canStoreData: false,
+    isAsync: true,
+    isEntryPoint: false,
+  },
+  data_warehouse: {
+    kind: 'data_warehouse',
+    displayName: 'Data Warehouse',
+    shortName: 'Warehouse',
+    category: 'pipelines',
+    description: 'Columnar OLAP store for offline analytics and batch inputs (Snowflake / BigQuery / ClickHouse).',
+    defaultReplicas: 2,
+    defaultRpsPerReplica: 8000,
+    defaultLatencyMs: 35,
+    defaultStorageGbPerReplica: 50000,
+    defaultAvailabilityPct: 99.95,
+    defaultCacheHitRate: 0,
+    defaultCostPerReplicaUsd: 290,
+    canCache: false,
+    canStoreData: true,
+    isAsync: false,
+    isEntryPoint: false,
+  },
+  block_storage: {
+    kind: 'block_storage',
+    displayName: 'Block Storage',
+    shortName: 'Block Vol',
+    category: 'storage',
+    description: 'Low-latency raw block volumes for databases, video chunks, and transcoding scratch disks (AWS EBS / Ceph RBD).',
+    defaultReplicas: 2,
+    defaultRpsPerReplica: 25000,
+    defaultLatencyMs: 2,
+    defaultStorageGbPerReplica: 16000,
+    defaultAvailabilityPct: 99.99,
+    defaultCacheHitRate: 0,
+    defaultCostPerReplicaUsd: 160,
+    canCache: false,
+    canStoreData: true,
+    isAsync: false,
+    isEntryPoint: false,
+  },
 };
 
 export const COMPONENT_LIST: readonly ComponentSpec[] = Object.values(COMPONENT_SPECS);
@@ -588,6 +679,21 @@ export function createDefaultNodeConfig(kind: ComponentKind): NodeConfig {
   }
   if (kind === 'service_mesh') {
     return { ...base, toolId: 'istio', patterns: ['circuit_breaker'] };
+  }
+  if (kind === 'cdc_connector') {
+    return { ...base, toolId: 'debezium' };
+  }
+  if (kind === 'stream_processor') {
+    return { ...base, toolId: 'flink' };
+  }
+  if (kind === 'batch_processor') {
+    return { ...base, toolId: 'spark' };
+  }
+  if (kind === 'data_warehouse') {
+    return { ...base, toolId: 'snowflake', shardingStrategy: 'hash', shardCount: spec.defaultReplicas };
+  }
+  if (kind === 'block_storage') {
+    return { ...base, toolId: 'aws_ebs', shardingStrategy: 'hash', shardCount: spec.defaultReplicas };
   }
 
   return base;

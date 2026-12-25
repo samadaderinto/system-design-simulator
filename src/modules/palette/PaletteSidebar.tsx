@@ -30,6 +30,7 @@ const CATEGORY_ORDER: readonly ComponentCategory[] = [
   'coordination',
   'security',
   'observability',
+  'pipelines',
   'data',
   'async',
   'storage',

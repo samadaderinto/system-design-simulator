@@ -598,6 +598,16 @@ export function WhiteboardCanvas({
                     )}
                   </div>
                 </foreignObject>
+                {edge.payloadSchema && (
+                  <foreignObject x={midX - 96} y={midY + 18} width={192} height={96}>
+                    <div
+                      onPointerDown={(e) => e.stopPropagation()}
+                      className="rounded-lg border border-sky-300/90 bg-white/95 p-2 font-mono text-[9px] leading-tight text-slate-800 shadow-sm dark:border-sky-700/80 dark:bg-slate-900/95 dark:text-sky-100"
+                    >
+                      <pre className="m-0 overflow-hidden whitespace-pre-wrap">{edge.payloadSchema}</pre>
+                    </div>
+                  </foreignObject>
+                )}
               </g>
             );
           })}

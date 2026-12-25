@@ -435,7 +435,10 @@ export function App() {
   );
 
   const handleUpdateEdge = useCallback(
-    (edgeId: string, patch: Partial<Pick<ConnectionEdge, 'label' | 'protocol'>>): void => {
+    (
+      edgeId: string,
+      patch: Partial<Pick<ConnectionEdge, 'label' | 'protocol' | 'payloadSchema'>>,
+    ): void => {
       commitDiagram((prev) => ({
         ...prev,
         edges: prev.edges.map((e) => (e.id === edgeId ? { ...e, ...patch } : e)),
@@ -1039,6 +1042,9 @@ export function App() {
         onClose={() => setStudioOpen(false)}
         onUpdateSchemas={(schemas: readonly TableSchema[]) => {
           commitDiagram((prev) => ({ ...prev, schemas }));
+        }}
+        onUpdateApiEndpoints={(apiEndpoints) => {
+          commitDiagram((prev) => ({ ...prev, apiEndpoints }));
         }}
         onApplyRequirements={handleUpdateRequirements}
         onToggleKillNode={(nodeId: string) => {

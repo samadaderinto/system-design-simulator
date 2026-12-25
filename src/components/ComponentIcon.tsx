@@ -17,15 +17,18 @@ import {
   Lock,
   Network,
   PlugZap,
+  Repeat2,
   Route,
   Search,
   ServerCog,
   Share2,
   ShieldAlert,
   ShieldCheck,
+  Sparkles,
   UserCheck,
   Users,
   Waypoints,
+  Workflow,
   Zap,
   type LucideIcon,
 } from 'lucide-react';
@@ -182,6 +185,31 @@ export const COMPONENT_STYLES: Readonly<Record<ComponentKind, ComponentStyle>> =
     icon: FileText,
     badgeBg: 'bg-slate-200 dark:bg-slate-800',
     iconColor: 'text-slate-700 dark:text-slate-300',
+  },
+  cdc_connector: {
+    icon: Repeat2,
+    badgeBg: 'bg-amber-100 dark:bg-amber-950/70',
+    iconColor: 'text-amber-700 dark:text-amber-300',
+  },
+  stream_processor: {
+    icon: Workflow,
+    badgeBg: 'bg-emerald-100 dark:bg-emerald-950/70',
+    iconColor: 'text-emerald-700 dark:text-emerald-300',
+  },
+  batch_processor: {
+    icon: Sparkles,
+    badgeBg: 'bg-orange-100 dark:bg-orange-950/70',
+    iconColor: 'text-orange-700 dark:text-orange-300',
+  },
+  data_warehouse: {
+    icon: Layers,
+    badgeBg: 'bg-sky-100 dark:bg-sky-950/70',
+    iconColor: 'text-sky-700 dark:text-sky-300',
+  },
+  block_storage: {
+    icon: HardDrive,
+    badgeBg: 'bg-zinc-200 dark:bg-zinc-800',
+    iconColor: 'text-zinc-700 dark:text-zinc-300',
   },
 };
 
