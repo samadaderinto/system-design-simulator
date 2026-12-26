@@ -21,7 +21,9 @@ import {
   formatUsd,
 } from '../../engines/format';
 import {
+  CACHE_STRATEGIES,
   DISTRIBUTED_PATTERNS,
+  EVICTION_POLICIES,
   getToolProfileById,
   getToolsForKind,
   LOAD_BALANCING_ALGORITHMS,
@@ -32,6 +34,8 @@ import { COMPONENT_SPECS } from '../../shared/catalog';
 import type { WorkspaceTab } from '../../shared/stateMachines';
 import type {
   BackpressureStrategy,
+  CacheStrategy,
+  EvictionPolicy,
   ReplicationMode,
 } from '../../shared/extendedTypes';
 import type {
@@ -424,23 +428,93 @@ export function InspectorSidebar({
                 </div>
 
                 {COMPONENT_SPECS[selectedNode.kind].canCache && (
-                  <div>
-                    <label className="mb-1 flex justify-between text-xs font-medium text-slate-700 dark:text-slate-300">
-                      <span>Cache Hit Rate</span>
-                      <span>{Math.round(selectedNode.config.cacheHitRate * 100)}%</span>
-                    </label>
-                    <input
-                      type="range"
-                      min={0}
-                      max={98}
-                      value={Math.round(selectedNode.config.cacheHitRate * 100)}
-                      onChange={(e) =>
-                        onUpdateNodeConfig(selectedNode.id, {
-                          cacheHitRate: Number(e.target.value) / 100,
-                        })
-                      }
-                      className="w-full accent-indigo-600"
-                    />
+                  <div className="space-y-3 rounded-lg border border-slate-200 bg-slate-50 p-3 dark:border-slate-700 dark:bg-slate-800/50">
+                    <div>
+                      <label className="mb-1 flex justify-between text-xs font-medium text-slate-700 dark:text-slate-300">
+                        <span>Cache Hit Rate</span>
+                        <span>{Math.round(selectedNode.config.cacheHitRate * 100)}%</span>
+                      </label>
+                      <input
+                        type="range"
+                        min={0}
+                        max={98}
+                        value={Math.round(selectedNode.config.cacheHitRate * 100)}
+                        onChange={(e) =>
+                          onUpdateNodeConfig(selectedNode.id, {
+                            cacheHitRate: Number(e.target.value) / 100,
+                          })
+                        }
+                        className="w-full accent-indigo-600"
+                      />
+                    </div>
+                    {selectedNode.kind === 'cache' && (
+                      <>
+                        <div>
+                          <label
+                            htmlFor="inspector-cache-strategy"
+                            className="mb-1 block text-xs font-medium text-slate-700 dark:text-slate-300"
+                          >
+                            Caching Strategy
+                          </label>
+                          <select
+                            id="inspector-cache-strategy"
+                            value={selectedNode.config.cacheStrategy ?? 'cache_aside'}
+                            onChange={(e) =>
+                              onUpdateNodeConfig(selectedNode.id, {
+                                cacheStrategy: e.target.value as CacheStrategy,
+                              })
+                            }
+                            className={inputClass}
+                          >
+                            {(Object.keys(CACHE_STRATEGIES) as CacheStrategy[]).map((strategy) => (
+                              <option key={strategy} value={strategy}>
+                                {CACHE_STRATEGIES[strategy].label}
+                              </option>
+                            ))}
+                          </select>
+                          {(() => {
+                            const spec =
+                              CACHE_STRATEGIES[selectedNode.config.cacheStrategy ?? 'cache_aside'];
+                            return (
+                              <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
+                                {spec.description} (Staleness: <strong>{spec.stalenessRisk}</strong>
+                                {spec.dataLossRisk === 'High' ? ' · Data-loss risk: High' : ''})
+                              </p>
+                            );
+                          })()}
+                        </div>
+                        <div>
+                          <label
+                            htmlFor="inspector-eviction-policy"
+                            className="mb-1 block text-xs font-medium text-slate-700 dark:text-slate-300"
+                          >
+                            Eviction Policy
+                          </label>
+                          <select
+                            id="inspector-eviction-policy"
+                            value={selectedNode.config.evictionPolicy ?? 'lru'}
+                            onChange={(e) =>
+                              onUpdateNodeConfig(selectedNode.id, {
+                                evictionPolicy: e.target.value as EvictionPolicy,
+                              })
+                            }
+                            className={inputClass}
+                          >
+                            {(Object.keys(EVICTION_POLICIES) as EvictionPolicy[]).map((policy) => (
+                              <option key={policy} value={policy}>
+                                {EVICTION_POLICIES[policy].label}
+                              </option>
+                            ))}
+                          </select>
+                          <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
+                            {
+                              EVICTION_POLICIES[selectedNode.config.evictionPolicy ?? 'lru']
+                                .description
+                            }
+                          </p>
+                        </div>
+                      </>
+                    )}
                   </div>
                 )}
 
@@ -1040,6 +1114,18 @@ export function InspectorSidebar({
                   <div className="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-2 text-[11px] text-slate-700 dark:border-slate-800 dark:bg-slate-800/40 dark:text-slate-300">
                     <strong>CAP:</strong> {report.capClassification} · <strong>Err:</strong>{' '}
                     {report.errorRatePct ?? 0}% · <strong>Sat:</strong> {report.saturationPct ?? 0}%
+                  </div>
+                )}
+
+                {report.cacheRisks && report.cacheRisks.length > 0 && (
+                  <div
+                    data-testid="cache-risks-panel"
+                    className="space-y-1 rounded-lg border border-amber-200 bg-amber-50 px-2.5 py-2 text-[11px] text-amber-800 dark:border-amber-800 dark:bg-amber-950/50 dark:text-amber-200"
+                  >
+                    <strong className="block">Cache Strategy Risks</strong>
+                    {report.cacheRisks.map((risk) => (
+                      <p key={risk}>{risk}</p>
+                    ))}
                   </div>
                 )}
 

@@ -10,6 +10,7 @@ import { Link2, Sparkles, StickyNote, Trash2 } from 'lucide-react';
 import { ComponentIcon, COMPONENT_STYLES } from '../../components/ComponentIcon';
 import { formatLatencyMs, formatPct, formatRps } from '../../engines/format';
 import {
+  CACHE_STRATEGIES,
   CLUSTER_KIND_LABELS,
   getToolProfileById,
   LOAD_BALANCING_ALGORITHMS,
@@ -864,6 +865,7 @@ export function WhiteboardCanvas({
                   </div>
                   {(node.config.toolId ||
                     node.config.runtime ||
+                    (node.kind === 'cache' && node.config.cacheStrategy) ||
                     (node.config.storageTier && node.config.storageTier !== 'hot') ||
                     (node.kind === 'load_balancer' && node.config.loadBalancingAlgorithm) ||
                     (node.config.patterns && node.config.patterns.length > 0)) && (
@@ -877,6 +879,11 @@ export function WhiteboardCanvas({
                           }`}
                         >
                           {node.config.storageTier}
+                        </span>
+                      )}
+                      {node.kind === 'cache' && node.config.cacheStrategy && (
+                        <span className="rounded bg-rose-50 px-1 py-0.5 text-[9px] font-medium text-rose-700 dark:bg-rose-950/70 dark:text-rose-300">
+                          {CACHE_STRATEGIES[node.config.cacheStrategy].shortLabel}
                         </span>
                       )}
                       {node.config.toolId && getToolProfileById(node.config.toolId) && (

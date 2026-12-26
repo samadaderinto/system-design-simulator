@@ -702,7 +702,14 @@ export function createDefaultNodeConfig(kind: ComponentKind): NodeConfig {
     return { ...base, toolId: 'dynamodb', shardingStrategy: 'hash', shardCount: spec.defaultReplicas };
   }
   if (kind === 'cache') {
-    return { ...base, toolId: 'redis', shardingStrategy: 'hash', shardCount: spec.defaultReplicas };
+    return {
+      ...base,
+      toolId: 'redis',
+      shardingStrategy: 'hash',
+      shardCount: spec.defaultReplicas,
+      cacheStrategy: 'cache_aside',
+      evictionPolicy: 'lru',
+    };
   }
   if (kind === 'cdn') {
     return { ...base, toolId: 'cloudfront' };

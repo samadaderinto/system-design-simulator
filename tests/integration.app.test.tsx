@@ -208,4 +208,22 @@ describe('System Design Simulator integration', () => {
     expect(screen.queryByTestId(/^canvas-node-/)).not.toBeInTheDocument();
     expect(screen.queryByTestId('bulk-selection-bar')).not.toBeInTheDocument();
   });
+
+  it('switches Redis caching strategy and eviction policy and surfaces strategy risks after simulation', () => {
+    render(<App />);
+    fireEvent.click(screen.getByRole('button', { name: 'Try URL Shortener' }));
+    fireEvent.pointerDown(screen.getByTestId('canvas-node-n-cache'));
+
+    const strategySelect = screen.getByLabelText('Caching Strategy');
+    fireEvent.change(strategySelect, { target: { value: 'write_behind' } });
+    expect(screen.getByText('Write-Back', { selector: 'span' })).toBeInTheDocument();
+
+    const evictionSelect = screen.getByLabelText('Eviction Policy');
+    fireEvent.change(evictionSelect, { target: { value: 'tinylfu' } });
+    expect(evictionSelect).toHaveValue('tinylfu');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Simulate' }));
+    const risksPanel = screen.getByTestId('cache-risks-panel');
+    expect(risksPanel).toHaveTextContent('Write-Behind');
+  });
 });

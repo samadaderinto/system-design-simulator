@@ -1,3 +1,4 @@
+import type { CacheStrategy, EvictionPolicy } from './extendedTypes';
 import type {
   ClusterKind,
   ComponentKind,
@@ -733,4 +734,131 @@ export const CLUSTER_KIND_LABELS: Readonly<Record<ClusterKind, string>> = {
   vpc: 'VPC',
   az: 'Availability Zone',
   k8s_cluster: 'K8s Cluster',
+};
+
+export interface CacheStrategySpec {
+  readonly id: CacheStrategy;
+  readonly label: string;
+  readonly shortLabel: string;
+  readonly description: string;
+  readonly latencyDeltaMs: number;
+  readonly writeForwardRatio: number;
+  readonly dbWriteFactor: number;
+  readonly hitRateMultiplier: number;
+  readonly stalenessRisk: 'Low' | 'Medium' | 'High';
+  readonly dataLossRisk: 'None' | 'High';
+}
+
+export const CACHE_STRATEGIES: Readonly<Record<CacheStrategy, CacheStrategySpec>> = {
+  cache_aside: {
+    id: 'cache_aside',
+    label: 'Cache-Aside (Lazy Loading)',
+    shortLabel: 'Lazy',
+    description:
+      'App checks cache first; on miss, reads DB and populates cache. Resilient to cache failure, but cold misses pay DB RTT.',
+    latencyDeltaMs: 0,
+    writeForwardRatio: 0,
+    dbWriteFactor: 1,
+    hitRateMultiplier: 1.0,
+    stalenessRisk: 'Medium',
+    dataLossRisk: 'None',
+  },
+  read_through: {
+    id: 'read_through',
+    label: 'Read-Through (Pass-Through Read)',
+    shortLabel: 'Read-Thru',
+    description:
+      'Cache sits inline and transparently loads misses from DB on behalf of the app. Cleaner app code and slightly fewer duplicate fills.',
+    latencyDeltaMs: 1,
+    writeForwardRatio: 0,
+    dbWriteFactor: 1,
+    hitRateMultiplier: 1.03,
+    stalenessRisk: 'Medium',
+    dataLossRisk: 'None',
+  },
+  write_through: {
+    id: 'write_through',
+    label: 'Write-Through (Sync)',
+    shortLabel: 'Write-Thru',
+    description:
+      'Writes update cache and DB synchronously before returning. Keeps cache warm and fresh, but adds write latency and cache write load.',
+    latencyDeltaMs: 6,
+    writeForwardRatio: 1.0,
+    dbWriteFactor: 1,
+    hitRateMultiplier: 1.08,
+    stalenessRisk: 'Low',
+    dataLossRisk: 'None',
+  },
+  write_behind: {
+    id: 'write_behind',
+    label: 'Write-Behind (Write-Back / Async)',
+    shortLabel: 'Write-Back',
+    description:
+      'Writes hit cache immediately and batch-flush to DB asynchronously. Lowest write latency, but unflushed writes risk loss if cache crashes.',
+    latencyDeltaMs: -1,
+    writeForwardRatio: 1.0,
+    dbWriteFactor: 0.65,
+    hitRateMultiplier: 1.1,
+    stalenessRisk: 'Low',
+    dataLossRisk: 'High',
+  },
+  write_around: {
+    id: 'write_around',
+    label: 'Write-Around',
+    shortLabel: 'Write-Around',
+    description:
+      'Writes bypass cache straight to DB to prevent churn from rarely read data, but recently written keys miss on first read.',
+    latencyDeltaMs: 0,
+    writeForwardRatio: 0,
+    dbWriteFactor: 1,
+    hitRateMultiplier: 0.88,
+    stalenessRisk: 'High',
+    dataLossRisk: 'None',
+  },
+};
+
+export interface EvictionPolicySpec {
+  readonly id: EvictionPolicy;
+  readonly label: string;
+  readonly shortLabel: string;
+  readonly description: string;
+  readonly hitRateBonus: number;
+}
+
+export const EVICTION_POLICIES: Readonly<Record<EvictionPolicy, EvictionPolicySpec>> = {
+  lru: {
+    id: 'lru',
+    label: 'LRU (Least Recently Used)',
+    shortLabel: 'LRU',
+    description: 'Evicts oldest-accessed keys; strong default for temporal locality.',
+    hitRateBonus: 0,
+  },
+  lfu: {
+    id: 'lfu',
+    label: 'LFU (Least Frequently Used)',
+    shortLabel: 'LFU',
+    description: 'Evicts lowest-hit keys; excels for stable hot-item workloads.',
+    hitRateBonus: 0.04,
+  },
+  tinylfu: {
+    id: 'tinylfu',
+    label: 'TinyLFU (W-TinyLFU)',
+    shortLabel: 'TinyLFU',
+    description: 'Frequency-sketch admission filter + LRU/LFU; resistant to one-hit scans.',
+    hitRateBonus: 0.06,
+  },
+  fifo: {
+    id: 'fifo',
+    label: 'FIFO (First-In First-Out)',
+    shortLabel: 'FIFO',
+    description: 'Evicts oldest-inserted keys regardless of read popularity.',
+    hitRateBonus: -0.05,
+  },
+  random: {
+    id: 'random',
+    label: 'Random',
+    shortLabel: 'Random',
+    description: 'Zero tracking overhead, lowest hit ratio under skewed traffic.',
+    hitRateBonus: -0.08,
+  },
 };

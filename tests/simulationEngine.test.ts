@@ -239,4 +239,80 @@ describe('simulationEngine', () => {
     expect(warm.value.estimatedMonthlyCostUsd).toBeLessThan(hot.value.estimatedMonthlyCostUsd);
     expect(cold.value.estimatedP95LatencyMs).toBeGreaterThan(hot.value.estimatedP95LatencyMs + 200);
   });
+
+  it('models caching strategies (cache-aside, read-through, write-through, write-behind, write-around) and eviction policies', () => {
+    const req = {
+      name: 'Cache Strategy Test',
+      targetReadRps: 10000,
+      targetWriteRps: 6000,
+      avgPayloadKb: 4,
+      totalDataSizeGb: 1000,
+      maxP95LatencyMs: 100,
+      minAvailabilityPct: 99.9,
+      peakMultiplier: 1,
+      requireAsyncWrite: false,
+      requireCdnForRead: false,
+    };
+    const build = (
+      cacheStrategy: 'cache_aside' | 'read_through' | 'write_through' | 'write_behind' | 'write_around',
+      evictionPolicy: 'lru' | 'lfu' | 'tinylfu' | 'fifo' | 'random' = 'lru',
+      replicas = 1,
+    ): DiagramState => ({
+      version: 1,
+      title: `Cache ${cacheStrategy}`,
+      activeChallengeId: null,
+      nodes: [
+        createNode('c', 'client', 0, 0),
+        createNode('svc', 'service', 200, 0, { config: { replicas: 4, rpsPerReplica: 10000 } }),
+        createNode('cache', 'cache', 420, 0, {
+          config: { replicas, cacheHitRate: 0.75, cacheStrategy, evictionPolicy, latencyMs: 2 },
+        }),
+        createNode('db', 'database_sql', 420, 140, {
+          config: { replicas: 2, rpsPerReplica: 10000, storageGbPerReplica: 2000 },
+        }),
+      ],
+      edges: [
+        { id: 'e1', sourceId: 'c', targetId: 'svc', label: 'HTTPS', protocol: 'HTTPS' },
+        { id: 'e2', sourceId: 'svc', targetId: 'cache', label: 'TCP', protocol: 'TCP' },
+        { id: 'e3', sourceId: 'svc', targetId: 'db', label: 'TCP', protocol: 'TCP' },
+      ],
+      notes: [],
+      requirements: req,
+    });
+
+    const lazy = runSimulation(build('cache_aside', 'lru'));
+    const writeThru = runSimulation(build('write_through', 'lru'));
+    const writeBack = runSimulation(build('write_behind', 'lru', 1));
+    const writeAround = runSimulation(build('write_around', 'random'));
+    const tinylfu = runSimulation(build('read_through', 'tinylfu'));
+
+    expect(lazy.ok && writeThru.ok && writeBack.ok && writeAround.ok && tinylfu.ok).toBe(true);
+    if (!lazy.ok || !writeThru.ok || !writeBack.ok || !writeAround.ok || !tinylfu.ok) return;
+
+    const getMetric = (res: typeof lazy, id: string) =>
+      res.ok ? res.value.nodeMetrics.find((m) => m.nodeId === id) : undefined;
+
+    // Cache-Aside sends 0 writes to cache; Write-Through & Write-Behind forward writes to cache
+    expect(getMetric(lazy, 'cache')?.writeRps).toBe(0);
+    expect(getMetric(writeThru, 'cache')?.writeRps).toBeCloseTo(6000, 1);
+    expect(getMetric(writeBack, 'cache')?.writeRps).toBeCloseTo(6000, 1);
+
+    // Write-Behind batches DB flushes (0.65x write load on DB)
+    expect(getMetric(writeBack, 'db')?.writeRps).toBeCloseTo(3900, 1);
+
+    // Write-Through adds sync dual-write latency and emits high-write warning
+    expect(getMetric(writeThru, 'cache')?.estimatedLatencyMs).toBeGreaterThan(
+      getMetric(lazy, 'cache')?.estimatedLatencyMs ?? 0,
+    );
+    expect(writeThru.value.cacheRisks?.some((r) => r.includes('Write-Through'))).toBe(true);
+
+    // Write-Behind with 1 replica flags data-loss risk
+    expect(writeBack.value.cacheRisks?.some((r) => r.includes('Write-Behind') && r.includes('losing unflushed writes'))).toBe(true);
+
+    // Write-Around + Random eviction causes significantly more DB read misses than Read-Through + TinyLFU
+    expect(getMetric(writeAround, 'db')?.readRps ?? 0).toBeGreaterThan(
+      getMetric(tinylfu, 'db')?.readRps ?? 0,
+    );
+    expect(writeAround.value.cacheRisks?.some((r) => r.includes('Write-Around'))).toBe(true);
+  });
 });

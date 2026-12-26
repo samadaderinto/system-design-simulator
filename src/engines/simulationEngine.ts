@@ -1,4 +1,6 @@
 import {
+  CACHE_STRATEGIES,
+  EVICTION_POLICIES,
   LOAD_BALANCING_ALGORITHMS,
   PATTERN_BY_ID,
   SHARDING_STRATEGIES,
@@ -125,7 +127,19 @@ function computePatternAndAlgoLatencyMs(node: ArchitectureNode): number {
   for (const patternId of patterns) {
     overhead += PATTERN_BY_ID[patternId].latencyDeltaMs;
   }
+  if (node.kind === 'cache' && node.config.cacheStrategy) {
+    overhead += CACHE_STRATEGIES[node.config.cacheStrategy].latencyDeltaMs;
+  }
   return overhead;
+}
+
+function getEffectiveCacheHitRate(node: ArchitectureNode): number {
+  const strategy = CACHE_STRATEGIES[node.config.cacheStrategy ?? 'cache_aside'];
+  const eviction = EVICTION_POLICIES[node.config.evictionPolicy ?? 'lru'];
+  return Math.min(
+    0.98,
+    Math.max(0, node.config.cacheHitRate * strategy.hitRateMultiplier + eviction.hitRateBonus),
+  );
 }
 
 function findClusterForNode(
@@ -237,7 +251,7 @@ function propagateTraffic(
     let passThroughWrite = currentLoad.writeRps;
 
     if (spec.canCache) {
-      const hitRate = Math.min(Math.max(currentNode.config.cacheHitRate, 0), 0.99);
+      const hitRate = getEffectiveCacheHitRate(currentNode);
       passThroughRead = currentLoad.readRps * (1 - hitRate);
     }
 
@@ -265,14 +279,28 @@ function propagateTraffic(
 
       if (hasCacheAndStorage) {
         if (targetNode.kind === 'cache' || targetNode.kind === 'cdn') {
+          const targetStrategy =
+            CACHE_STRATEGIES[targetNode.config.cacheStrategy ?? 'cache_aside'];
           edgeRead = passThroughRead / cacheChildren.length;
-          edgeWrite = 0;
+          edgeWrite =
+            targetNode.kind === 'cache'
+              ? (passThroughWrite * targetStrategy.writeForwardRatio) / cacheChildren.length
+              : 0;
         } else if (COMPONENT_SPECS[targetNode.kind].canStoreData) {
           const avgHitRate =
-            cacheChildren.reduce((sum, c) => sum + c.config.cacheHitRate, 0) /
+            cacheChildren.reduce((sum, c) => sum + getEffectiveCacheHitRate(c), 0) /
             Math.max(1, cacheChildren.length);
-          edgeRead = (passThroughRead * (1 - Math.min(avgHitRate, 0.99))) / storageChildren.length;
-          edgeWrite = passThroughWrite / storageChildren.length;
+          const avgDbWriteFactor =
+            cacheChildren.reduce(
+              (sum, c) =>
+                sum +
+                (c.kind === 'cache'
+                  ? CACHE_STRATEGIES[c.config.cacheStrategy ?? 'cache_aside'].dbWriteFactor
+                  : 1),
+              0,
+            ) / Math.max(1, cacheChildren.length);
+          edgeRead = (passThroughRead * (1 - avgHitRate)) / storageChildren.length;
+          edgeWrite = (passThroughWrite * avgDbWriteFactor) / storageChildren.length;
         } else {
           edgeRead = 0;
           edgeWrite = passThroughWrite / Math.max(1, childNodes.length - cacheChildren.length);
@@ -455,8 +483,10 @@ export function runSimulation(
             ? 0.55
             : 1
         : 1;
-    const baseLatencyWithOverhead =
-      node.config.latencyMs + computePatternAndAlgoLatencyMs(node) + tierLatencyMs;
+    const baseLatencyWithOverhead = Math.max(
+      0,
+      node.config.latencyMs + computePatternAndAlgoLatencyMs(node) + tierLatencyMs,
+    );
     const estimatedLatencyMs = computeQueueingLatencyMs(baseLatencyWithOverhead, utilizationPct);
     const storageCapacityGb = computeNodeStorageCapacityGb(node);
     const availabilityPct = computeEffectiveAvailabilityPct(node);
@@ -738,6 +768,28 @@ export function runSimulation(
   if (cacheNodes.length > 0 && dbNodes.length > 0 && !nodes.some((n) => (n.config.patterns ?? []).includes('bloom_filter'))) {
     if (peakReadRps >= 20000) {
       cacheRisks.push('Cache penetration / stampede risk at high read QPS without Bloom Filter or singleflight mutex.');
+    }
+  }
+  for (const cacheNode of cacheNodes) {
+    const strat = cacheNode.config.cacheStrategy ?? 'cache_aside';
+    if (strat === 'write_behind') {
+      if (cacheNode.config.replicas <= 1) {
+        cacheRisks.push(
+          `${cacheNode.label} uses Write-Behind with 1 replica: high risk of losing unflushed writes on crash.`,
+        );
+      } else {
+        cacheRisks.push(
+          `${cacheNode.label} uses Write-Behind: monitor async flush lag to avoid data loss on failover.`,
+        );
+      }
+    } else if (strat === 'write_around' && peakReadRps >= 5000) {
+      cacheRisks.push(
+        `${cacheNode.label} uses Write-Around: recently written keys bypass cache and miss on first read.`,
+      );
+    } else if (strat === 'write_through' && peakWriteRps >= 5000) {
+      cacheRisks.push(
+        `${cacheNode.label} uses Write-Through: synchronous dual writes add latency under heavy write traffic.`,
+      );
     }
   }
 
