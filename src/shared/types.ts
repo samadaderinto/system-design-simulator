@@ -98,8 +98,11 @@ export type LoadBalancingAlgorithm =
 export type ServiceRuntime =
   | 'go'
   | 'rust'
+  | 'cpp'
   | 'nodejs'
   | 'python'
+  | 'php'
+  | 'ruby'
   | 'java'
   | 'csharp';
 

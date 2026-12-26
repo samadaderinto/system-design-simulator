@@ -119,9 +119,15 @@ describe('System Design Simulator integration', () => {
     fireEvent.change(toolSelect, { target: { value: 'rabbitmq' } });
     expect(screen.getByText('RabbitMQ', { selector: 'span' })).toBeInTheDocument();
 
-    // Add an App Service, swap runtime to Rust, and toggle a pattern
+    // Add an App Service, swap runtime to Rust, C++, PHP, Ruby, and toggle a pattern
     fireEvent.click(screen.getByRole('button', { name: /App Service/i }));
     const runtimeSelect = screen.getByLabelText('Language / Runtime');
+    fireEvent.change(runtimeSelect, { target: { value: 'cpp' } });
+    expect(screen.getByText('C++', { selector: 'span' })).toBeInTheDocument();
+    fireEvent.change(runtimeSelect, { target: { value: 'php' } });
+    expect(screen.getByText('PHP', { selector: 'span' })).toBeInTheDocument();
+    fireEvent.change(runtimeSelect, { target: { value: 'ruby' } });
+    expect(screen.getByText('Ruby', { selector: 'span' })).toBeInTheDocument();
     fireEvent.change(runtimeSelect, { target: { value: 'rust' } });
     expect(screen.getByText('Rust', { selector: 'span' })).toBeInTheDocument();
 

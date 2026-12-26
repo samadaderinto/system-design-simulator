@@ -605,6 +605,14 @@ export const SERVICE_RUNTIMES: Readonly<Record<ServiceRuntime, ServiceRuntimeSpe
     costPerReplicaUsd: 75,
     note: 'Zero GC overhead, predictable p99 tail latency, peak throughput.',
   },
+  cpp: {
+    id: 'cpp',
+    label: 'C++',
+    rpsPerReplica: 10000,
+    latencyMs: 7,
+    costPerReplicaUsd: 80,
+    note: 'Zero GC, bare-metal speed; ideal for HFT, video engines, and game servers.',
+  },
   nodejs: {
     id: 'nodejs',
     label: 'Node.js',
@@ -620,6 +628,22 @@ export const SERVICE_RUNTIMES: Readonly<Record<ServiceRuntime, ServiceRuntimeSpe
     latencyMs: 28,
     costPerReplicaUsd: 95,
     note: 'Rapid iteration & ML ecosystem; lower concurrency per replica.',
+  },
+  php: {
+    id: 'php',
+    label: 'PHP',
+    rpsPerReplica: 2400,
+    latencyMs: 24,
+    costPerReplicaUsd: 80,
+    note: 'Shared-nothing request model (FPM / Octane / Laravel); simple scaling, higher per-req overhead.',
+  },
+  ruby: {
+    id: 'ruby',
+    label: 'Ruby',
+    rpsPerReplica: 1600,
+    latencyMs: 30,
+    costPerReplicaUsd: 100,
+    note: 'Fast product iteration (Rails / Puma); higher memory usage and lower concurrency.',
   },
   java: {
     id: 'java',
