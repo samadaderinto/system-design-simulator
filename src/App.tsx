@@ -1,3 +1,4 @@
+import { lazy, Suspense } from 'react';
 import { useCallback, useEffect, useRef, useState, type ChangeEvent } from 'react';
 import {
   Command,
@@ -76,6 +77,8 @@ function getInitialSidebarOpen(): boolean {
   return window.innerWidth >= 768;
 }
 
+const Lab = lazy(async () => ({ default: (await import('./modules/lab/Lab')).Lab }));
+
 export function App() {
   const [theme, setTheme] = useState<ThemeMode>(() => loadThemeFromStorage());
   const [diagram, setDiagram] = useState<DiagramState>(() => {
@@ -97,6 +100,7 @@ export function App() {
 
   const [paletteOpen, setPaletteOpen] = useState<boolean>(() => getInitialSidebarOpen());
   const [inspectorOpen, setInspectorOpen] = useState<boolean>(() => getInitialSidebarOpen());
+  const [labOpen, setLabOpen] = useState<boolean>(false);
   const [studioOpen, setStudioOpen] = useState<boolean>(false);
   const [studioTab, setStudioTab] = useState<StudioTab>('schema');
   const [commandOpen, setCommandOpen] = useState<boolean>(false);
@@ -260,6 +264,7 @@ export function App() {
   // Global keyboard shortcuts
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent): void => {
+      if (document.querySelector('dialog.lab[open]')) return;
       const target = event.target as HTMLElement | null;
       const isTyping =
         target?.tagName === 'INPUT' ||
@@ -910,6 +915,7 @@ export function App() {
             <Command className="h-4 w-4" />
           </button>
 
+          <button type="button" onClick={() => setLabOpen(true)} className="shrink-0 rounded-lg bg-indigo-50 px-3 py-1.5 text-xs font-semibold text-indigo-700 dark:bg-indigo-950 dark:text-indigo-200">Learning lab</button>
           <button
             type="button"
             onClick={handleRunSimulation}
@@ -1091,6 +1097,20 @@ export function App() {
         />
       </main>
 
+      {labOpen && <ErrorBoundary viewName="Learning lab">
+        <Suspense fallback={<span role="status">Opening learning lab…</span>}>
+        <Lab d={diagram} selected={selectedNodeId} close={() => setLabOpen(false)}
+          restore={(snapshot: DiagramState): void => {
+            commitDiagram(() => snapshot);
+            handleClearBulkSelection();
+            setSelectedNodeId(null);
+            setSelectedEdgeId(null);
+            setConnectSourceId(null);
+            setSimState({ kind: 'idle' });
+            setLabOpen(false);
+          }} />
+        </Suspense>
+      </ErrorBoundary>}
       <StudioDrawer
         isOpen={studioOpen}
         activeTab={studioTab}

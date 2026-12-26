@@ -2,7 +2,7 @@
 
 Interactive system design whiteboard and simulation studio. Place architecture components, wire connections, model schemas, and simulate whether your design passes scale, data size, latency, availability, and topology requirements. Runs locally with auto-save — no account or internet connection required.
 
-[Download v0.1.0](https://github.com/samadaderinto/system-design-simulator/releases/tag/v0.1.0) · [Explore the presets](#explore-the-presets) · [Run a simulation](#run-a-simulation) · [Build from source](#build-from-source)
+[Download v0.2.0](https://github.com/samadaderinto/system-design-simulator/releases/tag/v0.2.0) · [Explore the presets](#explore-the-presets) · [Run a simulation](#run-a-simulation) · [Build from source](#build-from-source)
 
 ![URL Shortener simulated in dark mode showing peak load, p95 latency, storage capacity, availability, and passing requirement checks](docs/screenshots/url-shortener-dark.png)
 
@@ -10,11 +10,15 @@ Interactive system design whiteboard and simulation studio. Place architecture c
 
 | Platform | Direct download | Installation |
 | --- | --- | --- |
-| macOS · Apple silicon | [Mac ZIP](https://github.com/samadaderinto/system-design-simulator/releases/download/v0.1.0/System-Design-Simulator-0.1.0-mac-arm64.zip) | Unzip, then drag **System Design Simulator** into Applications. |
-| Windows · x64 | [Windows installer](https://github.com/samadaderinto/system-design-simulator/releases/download/v0.1.0/System-Design-Simulator-Setup-0.1.0-x64.exe) | Run Setup, then open **System Design Simulator** from Start. |
-| Debian / Ubuntu · x64 | [Linux package](https://github.com/samadaderinto/system-design-simulator/releases/download/v0.1.0/system-design-simulator_0.1.0_amd64.deb) | In your download folder, run `sudo apt install ./system-design-simulator_0.1.0_amd64.deb`. Look under Development in Applications. |
+| macOS · Apple silicon | [Mac ZIP](https://github.com/samadaderinto/system-design-simulator/releases/download/v0.2.0/Strata-0.2.0-mac-arm64.zip) | Unzip, then drag **Strata** into Applications. |
+| Windows · x64 | [Windows installer](https://github.com/samadaderinto/system-design-simulator/releases/download/v0.2.0/Strata-Setup-0.2.0-x64.exe) | Run Setup, then open **Strata** from Start. |
+| Debian / Ubuntu · x64 | [Linux package](https://github.com/samadaderinto/system-design-simulator/releases/download/v0.2.0/strata_0.2.0_amd64.deb) | Run `sudo apt install ./strata_0.2.0_amd64.deb` in your downloads folder. |
 
-The Mac build is ad hoc signed and hasn't been notarized. Windows and Linux packages are unsigned and were checked at the package level only. Your OS may display a warning. You can compare your download with the [SHA-256 checksums](https://github.com/samadaderinto/system-design-simulator/releases/download/v0.1.0/SHA256SUMS.txt).
+The Mac build is ad hoc signed and hasn't been notarized. Windows and Linux packages are unsigned and were checked at the package level only. Your OS may display a warning. You can compare your download with the [SHA-256 checksums](https://github.com/samadaderinto/system-design-simulator/releases/download/v0.2.0/SHA256SUMS.txt).
+
+## Learning lab
+
+Open **Learning lab** next to **Simulate**. Send a request twice to compare cache misses and hits, replay incidents with autoscaling, explore ten distributed systems playgrounds, or save a snapshot to compare designs. Six challenges build on your whiteboard. Metrics are model estimates.
 
 ## Explore the presets
 
@@ -84,6 +88,6 @@ Use `npm run dev` for web development or `npm start` to launch the Electron desk
 
 | Build host | Command | Output in `release/` |
 | --- | --- | --- |
-| macOS | `npm run pack:mac` | `System-Design-Simulator-0.1.0-mac-arm64.zip` |
-| Windows | `npm run pack:win` | `System-Design-Simulator-Setup-0.1.0-x64.exe` |
-| Linux | `npm run pack:linux` | `system-design-simulator_0.1.0_amd64.deb` |
+| macOS | `npm run pack:mac` | `Strata-0.2.0-mac-arm64.zip` |
+| Windows | `npm run pack:win` | `Strata-Setup-0.2.0-x64.exe` |
+| Linux | `npm run pack:linux` | `system-design-simulator_0.2.0_amd64.deb` |

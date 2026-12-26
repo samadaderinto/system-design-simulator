@@ -56,6 +56,62 @@ try {
   const summary = await page.getByTestId('simulation-summary').textContent();
   assert(summary && summary.includes('Passed'), `Expected Passed summary, got: ${summary}`);
 
+  const lab = page.getByRole('dialog', { name: 'Learning lab' });
+  const labButton = name => lab.getByRole('button', { name, exact: true });
+  for (const width of [390, 820, 1440]) {
+    await page.setViewportSize({width, height: 850});
+    await page.getByRole('button',{name:'Learning lab'}).click();
+    await labButton('Requests').click();
+    await labButton('Send request').click();
+    await lab.getByText('MISS',{exact:true}).waitFor();
+    await labButton('Send request').click();
+    await lab.getByText('HIT',{exact:true}).waitFor();
+    await labButton('Timeline').click();
+    await labButton('Next step').click();
+    await lab.getByText(/1s · Baseline/).waitFor();
+    await labButton('Play').click();
+    await lab.getByText(/2s · Baseline/).waitFor();
+    await labButton('Pause').click();
+    await labButton('Rewind').click();
+    await lab.getByText(/0s · Baseline/).waitFor();
+    await labButton('Playgrounds').click();
+    await labButton('Insert / update').click();
+    await labButton('Read key').click();
+    await lab.getByRole('status').filter({hasText:'Ada'}).waitFor();
+    for (const topic of ['Consistent hashing','CAP & partitions','Raft elections','Load balancing','Rate limiting','Saga transactions','Bloom filter','Cache eviction','Event streams']) {
+      await lab.getByLabel('Playground',{exact:true}).selectOption({label:topic});
+      if (width === 1440) {
+        const act = async (...actions) => { for (const name of actions) await labButton(name).click(); };
+        const check = async text => lab.getByText(text).first().waitFor({ timeout: 4000 });
+        switch(topic) {
+          case 'Consistent hashing': await act('Remove D'); await check('0 of 24 keys'); break;
+          case 'CAP & partitions': await act('Partition network','Write version'); await check('No quorum'); break;
+          case 'Raft elections': await act('Start election'); await check('majority elected'); break;
+          case 'Load balancing': await act('Connect','Connect'); await check('A → server 2'); break;
+          case 'Rate limiting': await act(...Array(5).fill('Request')); await check('429 · limited'); break;
+          case 'Saga transactions': await act('Fail shipping',...Array(4).fill('Next action')); await check('Released stock'); break;
+          case 'Bloom filter': await act('Add key','Probe'); await check('confirmed'); break;
+          case 'Cache eviction':
+            for(const key of 'ABCAD') { await lab.getByLabel('Key or event').fill(key); await act('Access'); }
+            await check('evicted B'); break;
+        }
+      }
+      assert(await lab.locator('.labBody').evaluate(el=>el.scrollWidth<=el.clientWidth+1), 'Overflow '+topic+' at '+width);
+    }
+    await labButton('Publish event').click();
+    await labButton('Consume').click();
+    await lab.getByText(/Delivered #0/).waitFor();
+    await labButton('Explain').click();
+    await lab.getByText('Without this component').waitFor();
+    await labButton('Challenges').click();
+    await lab.getByText(/Level 1 ·/).waitFor();
+    await labButton('Versions').click();
+    await lab.getByLabel('Version name').fill('Snapshot '+width);
+    await labButton('Save snapshot').click();
+    await lab.getByText('Before / after').waitFor();
+    await labButton('Close learning lab').click();
+  }
+  await page.setViewportSize({width:1440,height:900});
   // Wait for auto-save and verify reload persistence
   await page.waitForTimeout(600);
   const saveStatus = await page.getByTestId('save-status').textContent();
