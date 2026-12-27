@@ -80,15 +80,14 @@ function getInitialSidebarOpen(): boolean {
 const Lab = lazy(async () => ({ default: (await import('./modules/lab/Lab')).Lab }));
 
 export function App() {
+  const [initialLoad] = useState(() => loadDiagramFromStorage());
   const [theme, setTheme] = useState<ThemeMode>(() => loadThemeFromStorage());
-  const [diagram, setDiagram] = useState<DiagramState>(() => {
-    const loaded = loadDiagramFromStorage();
-    return loaded.ok ? loaded.value : createEmptyDiagram();
-  });
-  const [bannerError, setBannerError] = useState<AppError | null>(() => {
-    const loaded = loadDiagramFromStorage();
-    return loaded.ok ? null : loaded.error;
-  });
+  const [diagram, setDiagram] = useState<DiagramState>(() =>
+    initialLoad.ok ? initialLoad.value : createEmptyDiagram(),
+  );
+  const [bannerError, setBannerError] = useState<AppError | null>(() =>
+    initialLoad.ok ? null : initialLoad.error,
+  );
 
   const [past, setPast] = useState<readonly DiagramState[]>([]);
   const [future, setFuture] = useState<readonly DiagramState[]>([]);
@@ -150,20 +149,24 @@ export function App() {
     }
 
     saveTimerRef.current = window.setTimeout(() => {
-      setSaveState((prev) => {
-        const start = transitionSaveState(prev, { type: 'START_SAVE', nowMs: Date.now() });
-        if (!start.ok) {
-          return prev;
-        }
-        const saved = saveDiagramToStorage(diagram);
-        const done = saved.ok
-          ? transitionSaveState(start.value, { type: 'SAVE_SUCCEEDED', nowMs: Date.now() })
-          : transitionSaveState(start.value, { type: 'SAVE_FAILED', error: saved.error });
-        if (!saved.ok) {
-          setBannerError(saved.error);
-        }
-        return done.ok ? done.value : start.value;
+      const startState = transitionSaveState({ kind: 'dirty', pendingSinceMs: Date.now() }, {
+        type: 'START_SAVE',
+        nowMs: Date.now(),
       });
+      if (!startState.ok) {
+        return;
+      }
+      setSaveState(startState.value);
+      const saved = saveDiagramToStorage(diagram);
+      const done = saved.ok
+        ? transitionSaveState(startState.value, { type: 'SAVE_SUCCEEDED', nowMs: Date.now() })
+        : transitionSaveState(startState.value, { type: 'SAVE_FAILED', error: saved.error });
+      if (!saved.ok) {
+        setBannerError(saved.error);
+      }
+      if (done.ok) {
+        setSaveState(done.value);
+      }
     }, 350);
 
     return () => {
@@ -189,28 +192,24 @@ export function App() {
   );
 
   const handleUndo = useCallback((): void => {
-    setPast((prevPast) => {
-      const previous = prevPast[prevPast.length - 1];
-      if (!previous) {
-        return prevPast;
-      }
-      setFuture((prevFuture) => [diagram, ...prevFuture.slice(0, 49)]);
-      setDiagram(previous);
-      return prevPast.slice(0, -1);
-    });
-  }, [diagram]);
+    const previous = past[past.length - 1];
+    if (!previous) {
+      return;
+    }
+    setPast((prevPast) => prevPast.slice(0, -1));
+    setFuture((prevFuture) => [diagram, ...prevFuture.slice(0, 49)]);
+    setDiagram(previous);
+  }, [diagram, past]);
 
   const handleRedo = useCallback((): void => {
-    setFuture((prevFuture) => {
-      const next = prevFuture[0];
-      if (!next) {
-        return prevFuture;
-      }
-      setPast((prevPast) => [...prevPast.slice(-49), diagram]);
-      setDiagram(next);
-      return prevFuture.slice(1);
-    });
-  }, [diagram]);
+    const next = future[0];
+    if (!next) {
+      return;
+    }
+    setFuture((prevFuture) => prevFuture.slice(1));
+    setPast((prevPast) => [...prevPast.slice(-49), diagram]);
+    setDiagram(next);
+  }, [diagram, future]);
 
   const handleDeleteNode = useCallback(
     (nodeId: string): void => {
@@ -628,6 +627,7 @@ export function App() {
       }));
       setSelectedNodeId(null);
       setSelectedEdgeId(null);
+      handleClearBulkSelection();
       setConnectSourceId(null);
       setSimState({ kind: 'idle' });
       setBannerError(null);
@@ -638,19 +638,20 @@ export function App() {
         setPaletteOpen(false);
       }
     },
-    [commitDiagram],
+    [commitDiagram, handleClearBulkSelection],
   );
 
   const handleClearCanvas = useCallback((): void => {
     commitDiagram(() => createEmptyDiagram());
     setSelectedNodeId(null);
     setSelectedEdgeId(null);
+    handleClearBulkSelection();
     setConnectSourceId(null);
     setSimState({ kind: 'idle' });
     setBannerError(null);
     setPan({ x: 0, y: 0 });
     setZoom(1);
-  }, [commitDiagram]);
+  }, [commitDiagram, handleClearBulkSelection]);
 
   const handleRunSimulation = useCallback((): void => {
     const validating = transitionSimulationState(simState, { type: 'BEGIN_VALIDATION' });

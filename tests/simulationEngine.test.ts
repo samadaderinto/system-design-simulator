@@ -120,6 +120,56 @@ describe('simulationEngine', () => {
     if (!bad.ok) {
       expect(bad.error.code).toBe('IMPORT_PARSE_ERROR');
     }
+
+    const corruptNode = parseDiagramJson(
+      JSON.stringify({
+        version: 1,
+        title: 'Corrupt',
+        activeChallengeId: null,
+        nodes: [{ id: 'bad' }],
+        edges: [],
+        notes: [],
+        requirements: preset.requirements,
+      }),
+    );
+    expect(corruptNode.ok).toBe(false);
+    if (!corruptNode.ok) {
+      expect(corruptNode.error.code).toBe('IMPORT_PARSE_ERROR');
+    }
+  });
+
+  it('marks killed nodes and nodes inside killed clusters as failed with zero capacity', () => {
+    const diagram: DiagramState = {
+      ...createEmptyDiagram(),
+      nodes: [
+        createNode('c', 'client', 0, 0),
+        createNode('svc', 'service', 200, 100),
+      ],
+      edges: [{ id: 'e1', sourceId: 'c', targetId: 'svc', label: 'HTTPS', protocol: 'HTTPS' }],
+      clusters: [{ id: 'z1', name: 'AZ-1', kind: 'az', x: 150, y: 50, width: 300, height: 220 }],
+      killedClusterIds: ['z1'],
+      requirements: {
+        name: 'Zone Fault',
+        targetReadRps: 1000,
+        targetWriteRps: 100,
+        avgPayloadKb: 4,
+        totalDataSizeGb: 100,
+        maxP95LatencyMs: 100,
+        minAvailabilityPct: 99.9,
+        peakMultiplier: 1,
+        requireAsyncWrite: false,
+        requireCdnForRead: false,
+      },
+    };
+    const res = runSimulation(diagram);
+    expect(res.ok).toBe(true);
+    if (!res.ok) return;
+
+    const svcMetric = res.value.nodeMetrics.find((m) => m.nodeId === 'svc');
+    expect(svcMetric?.status).toBe('fail');
+    expect(svcMetric?.capacityRps).toBe(0);
+    expect(svcMetric?.availabilityPct).toBe(0);
+    expect(svcMetric?.bottleneckReason).toContain('Offline');
   });
 
   it('models sharding skew, shard count storage, cross-region latency, and Bloom filters', () => {

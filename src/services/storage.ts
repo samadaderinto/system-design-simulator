@@ -9,6 +9,69 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
+function isFiniteNumber(value: unknown): value is number {
+  return typeof value === 'number' && Number.isFinite(value);
+}
+
+function isValidNode(value: unknown): boolean {
+  if (!isRecord(value)) return false;
+  if (
+    typeof value['id'] !== 'string' ||
+    typeof value['kind'] !== 'string' ||
+    typeof value['label'] !== 'string' ||
+    !isFiniteNumber(value['x']) ||
+    !isFiniteNumber(value['y']) ||
+    !isRecord(value['config'])
+  ) {
+    return false;
+  }
+  const cfg = value['config'];
+  return (
+    isFiniteNumber(cfg['replicas']) &&
+    isFiniteNumber(cfg['rpsPerReplica']) &&
+    isFiniteNumber(cfg['latencyMs']) &&
+    isFiniteNumber(cfg['storageGbPerReplica']) &&
+    isFiniteNumber(cfg['availabilityPct']) &&
+    isFiniteNumber(cfg['cacheHitRate']) &&
+    isFiniteNumber(cfg['costPerReplicaUsd'])
+  );
+}
+
+function isValidEdge(value: unknown): boolean {
+  if (!isRecord(value)) return false;
+  return (
+    typeof value['id'] === 'string' &&
+    typeof value['sourceId'] === 'string' &&
+    typeof value['targetId'] === 'string' &&
+    typeof value['label'] === 'string' &&
+    typeof value['protocol'] === 'string'
+  );
+}
+
+function isValidNote(value: unknown): boolean {
+  if (!isRecord(value)) return false;
+  return (
+    typeof value['id'] === 'string' &&
+    typeof value['text'] === 'string' &&
+    isFiniteNumber(value['x']) &&
+    isFiniteNumber(value['y'])
+  );
+}
+
+function isValidRequirements(value: unknown): boolean {
+  if (!isRecord(value)) return false;
+  return (
+    typeof value['name'] === 'string' &&
+    isFiniteNumber(value['targetReadRps']) &&
+    isFiniteNumber(value['targetWriteRps']) &&
+    isFiniteNumber(value['avgPayloadKb']) &&
+    isFiniteNumber(value['totalDataSizeGb']) &&
+    isFiniteNumber(value['maxP95LatencyMs']) &&
+    isFiniteNumber(value['minAvailabilityPct']) &&
+    isFiniteNumber(value['peakMultiplier'])
+  );
+}
+
 export function parseDiagramJson(raw: string): Result<DiagramState, AppError> {
   let parsed: unknown;
   try {
@@ -33,6 +96,24 @@ export function parseDiagramJson(raw: string): Result<DiagramState, AppError> {
   ) {
     return err(
       makeError('IMPORT_PARSE_ERROR', 'Diagram JSON is missing nodes, edges, notes, or requirements.'),
+    );
+  }
+
+  if (!parsed['nodes'].every(isValidNode)) {
+    return err(makeError('IMPORT_PARSE_ERROR', 'Diagram JSON contains an invalid node entry.'));
+  }
+
+  if (!parsed['edges'].every(isValidEdge)) {
+    return err(makeError('IMPORT_PARSE_ERROR', 'Diagram JSON contains an invalid edge entry.'));
+  }
+
+  if (!parsed['notes'].every(isValidNote)) {
+    return err(makeError('IMPORT_PARSE_ERROR', 'Diagram JSON contains an invalid note entry.'));
+  }
+
+  if (!isValidRequirements(parsed['requirements'])) {
+    return err(
+      makeError('IMPORT_PARSE_ERROR', 'Diagram JSON contains invalid requirements fields.'),
     );
   }
 

@@ -441,6 +441,14 @@ export function runSimulation(
 
   const { loads, reachableIds } = propagateTraffic(nodes, edges, peakReadRps, peakWriteRps);
   const clusters = diagram.clusters ?? [];
+  const killedNodeSet = new Set<string>(diagram.killedNodeIds ?? []);
+  const killedClusterSet = new Set<string>(diagram.killedClusterIds ?? []);
+  for (const node of nodes) {
+    const cluster = findClusterForNode(node, clusters);
+    if (cluster && killedClusterSet.has(cluster.id)) {
+      killedNodeSet.add(node.id);
+    }
+  }
 
   const nodeMetrics: NodeSimulationMetric[] = [];
   const metricMap = new Map<string, NodeSimulationMetric>();
@@ -450,6 +458,7 @@ export function runSimulation(
   let estimatedMonthlyCostUsd = 0;
 
   for (const node of nodes) {
+    const isKilled = killedNodeSet.has(node.id);
     const rawLoad = loads.get(node.id) ?? { readRps: 0, writeRps: 0 };
     const hasBloom = (node.config.patterns ?? []).includes('bloom_filter');
     const effectiveRead = hasBloom && COMPONENT_SPECS[node.kind].canStoreData
@@ -458,14 +467,17 @@ export function runSimulation(
     const load: TrafficLoad = { readRps: effectiveRead, writeRps: rawLoad.writeRps };
     const incomingRps = load.readRps + load.writeRps;
     const skewFactor = computeSkewFactor(node);
-    const capacityRps =
-      node.kind === 'client'
+    const capacityRps = isKilled
+      ? 0
+      : node.kind === 'client'
         ? Math.max(peakTotalRps, node.config.rpsPerReplica)
         : node.config.replicas * node.config.rpsPerReplica;
     const utilizationPct =
       node.kind === 'client'
         ? 0
-        : Math.min(999, ((incomingRps * skewFactor) / Math.max(1, capacityRps)) * 100);
+        : isKilled
+          ? 100
+          : Math.min(999, ((incomingRps * skewFactor) / Math.max(1, capacityRps)) * 100);
     const storageTier = node.config.storageTier ?? 'hot';
     const tierLatencyMs =
       COMPONENT_SPECS[node.kind].canStoreData
@@ -489,7 +501,7 @@ export function runSimulation(
     );
     const estimatedLatencyMs = computeQueueingLatencyMs(baseLatencyWithOverhead, utilizationPct);
     const storageCapacityGb = computeNodeStorageCapacityGb(node);
-    const availabilityPct = computeEffectiveAvailabilityPct(node);
+    const availabilityPct = isKilled ? 0 : computeEffectiveAvailabilityPct(node);
     const monthlyCostUsd = Math.round(
       node.config.replicas * node.config.costPerReplicaUsd * tierCostMultiplier,
     );
@@ -506,7 +518,10 @@ export function runSimulation(
       }
     }
 
-    if (utilizationPct > 95) {
+    if (isKilled) {
+      status = 'fail';
+      bottleneckReason = 'Offline due to injected fault (node or zone down).';
+    } else if (utilizationPct > 95) {
       status = 'fail';
       const skewNote =
         skewFactor >= 1.3 ? ` (skew ${skewFactor.toFixed(2)}x from sharding/LB strategy)` : '';
