@@ -1,6 +1,11 @@
+import {Home} from './modules/home/Home';
+import {createDesign,writeDesign,type Design} from './services/library';
+import type {ReactElement} from 'react';
 import { lazy, Suspense } from 'react';
 import { useCallback, useEffect, useRef, useState, type ChangeEvent } from 'react';
 import {
+  House,
+  FilePlus2,
   Command,
   Download,
   Hand,
@@ -35,10 +40,10 @@ import { WhiteboardCanvas } from './modules/whiteboard/WhiteboardCanvas';
 import type { InterviewScenario, TableSchema } from './shared/extendedTypes';
 import {
   exportDiagramJson,
-  loadDiagramFromStorage,
+
   loadThemeFromStorage,
   parseDiagramJson,
-  saveDiagramToStorage,
+
   saveThemeToStorage,
 } from './services/storage';
 import { CLUSTER_KIND_LABELS } from './shared/architectureProfiles';
@@ -79,15 +84,36 @@ function getInitialSidebarOpen(): boolean {
 
 const Lab = lazy(async () => ({ default: (await import('./modules/lab/Lab')).Lab }));
 
-export function App() {
-  const [initialLoad] = useState(() => loadDiagramFromStorage());
-  const [theme, setTheme] = useState<ThemeMode>(() => loadThemeFromStorage());
-  const [diagram, setDiagram] = useState<DiagramState>(() =>
-    initialLoad.ok ? initialLoad.value : createEmptyDiagram(),
-  );
-  const [bannerError, setBannerError] = useState<AppError | null>(() =>
-    initialLoad.ok ? null : initialLoad.error,
-  );
+export function App():ReactElement {
+  const [file,open]=useState<Design|null>(null);
+  const [theme,setTheme]=useState<ThemeMode>(loadThemeFromStorage);
+  const toggle=():void=>setTheme(prev=>prev==='dark'?'light':'dark');
+  useEffect(()=>{document.documentElement.classList.toggle('dark',theme==='dark');saveThemeToStorage(theme)},[theme]);
+  return file ? <Editor key={file.id} file={file} open={open} theme={theme} toggle={toggle}/> : <ErrorBoundary viewName="Design library"><Home open={open} theme={theme} toggle={toggle}/></ErrorBoundary>
+}
+
+function Editor({file,open,theme,toggle}:{file:Design;open:(f:Design|null)=>void;theme:ThemeMode;toggle:()=>void}):ReactElement {
+  const [diagram,setDiagram]=useState<DiagramState>(file.diagram);
+  const [bannerError,setBannerError]=useState<AppError|null>(null);
+  const savedRef=useRef<DiagramState>(file.diagram);
+  const latest=useRef<DiagramState>(diagram);
+  latest.current=diagram;
+  const flush=useCallback(():boolean=>{
+    if(latest.current===savedRef.current)return true;
+    const result=writeDesign({...file,diagram:latest.current,updated:Date.now()});
+    if(!result.ok){setBannerError(result.error);return false}
+    savedRef.current=latest.current;return true;
+  },[file]);
+  const newFile=useCallback((d:DiagramState):void=>{
+    if(!flush())return;
+    const result=createDesign(d);
+    if(result.ok)open(result.value);else setBannerError(result.error);
+  },[flush,open]);
+  useEffect(()=>{
+    function leave(event:BeforeUnloadEvent):void{if(!flush()){event.preventDefault();event.returnValue=true}}
+    window.addEventListener('beforeunload',leave);
+    return ()=>window.removeEventListener('beforeunload',leave);
+  },[flush]);
 
   const [past, setPast] = useState<readonly DiagramState[]>([]);
   const [future, setFuture] = useState<readonly DiagramState[]>([]);
@@ -116,26 +142,14 @@ export function App() {
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const saveTimerRef = useRef<number | null>(null);
-  const hasHydratedRef = useRef<boolean>(false);
+
   const moveStartSnapshotRef = useRef<DiagramState | null>(null);
 
   const report = simState.kind === 'completed' ? simState.report : null;
 
-  // Apply light/dark theme class to <html>
-  useEffect(() => {
-    const root = document.documentElement;
-    if (theme === 'dark') {
-      root.classList.add('dark');
-    } else {
-      root.classList.remove('dark');
-    }
-    saveThemeToStorage(theme);
-  }, [theme]);
-
   // Debounced auto-save controller driven by explicit SaveState machine
   useEffect(() => {
-    if (!hasHydratedRef.current) {
-      hasHydratedRef.current = true;
+    if (diagram === savedRef.current) {
       return;
     }
 
@@ -157,7 +171,8 @@ export function App() {
         return;
       }
       setSaveState(startState.value);
-      const saved = saveDiagramToStorage(diagram);
+      const saved = writeDesign({...file,diagram,updated:Date.now()});
+      if(saved.ok)savedRef.current=diagram;
       const done = saved.ok
         ? transitionSaveState(startState.value, { type: 'SAVE_SUCCEEDED', nowMs: Date.now() })
         : transitionSaveState(startState.value, { type: 'SAVE_FAILED', error: saved.error });
@@ -174,7 +189,7 @@ export function App() {
         window.clearTimeout(saveTimerRef.current);
       }
     };
-  }, [diagram]);
+  }, [diagram,file]);
 
   const commitDiagram = useCallback(
     (updater: (prev: DiagramState) => DiagramState): void => {
@@ -719,11 +734,7 @@ export function App() {
           setBannerError(parsed.error);
           return;
         }
-        commitDiagram(() => parsed.value);
-        setSimState({ kind: 'idle' });
-        setBannerError(null);
-        setSelectedNodeId(null);
-        setSelectedEdgeId(null);
+        newFile(parsed.value);
       } catch (cause: unknown) {
         setBannerError({
           code: 'IMPORT_PARSE_ERROR',
@@ -732,7 +743,7 @@ export function App() {
         });
       }
     },
-    [commitDiagram],
+    [newFile],
   );
 
   const selectedNode = diagram.nodes.find((n) => n.id === selectedNodeId) ?? null;
@@ -749,6 +760,8 @@ export function App() {
     <div className="flex h-full w-full flex-col overflow-hidden bg-slate-50 text-slate-900 dark:bg-slate-950 dark:text-slate-100">
       {/* Top Toolbar (horizontally scrollable on phones, wrapped on md+) */}
       <header className="z-20 flex shrink-0 items-center gap-2 overflow-x-auto border-b border-slate-200 bg-white px-3 py-2 flex-nowrap md:flex-wrap dark:border-slate-800 dark:bg-slate-900">
+        <button type="button" className={toolButtonClass(false)} title="Home" aria-label="Home" onClick={()=>{if(flush())open(null)}}><House className="h-4 w-4"/>Home</button>
+        <button type="button" className={toolButtonClass(false)} title="New design" aria-label="New design" onClick={()=>newFile(createEmptyDiagram())}><FilePlus2 className="h-4 w-4"/>New</button>
         {!paletteOpen && (
           <button
             type="button"
@@ -966,7 +979,7 @@ export function App() {
 
           <button
             type="button"
-            onClick={() => setTheme((prev) => (prev === 'dark' ? 'light' : 'dark'))}
+            onClick={toggle}
             aria-label={`Switch to ${theme === 'dark' ? 'light' : 'dark'} mode`}
             className="rounded-lg p-1.5 text-slate-600 transition hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800"
           >
@@ -1170,7 +1183,7 @@ export function App() {
           commitDiagram((prev) => ({ ...prev, nodes: autoLayoutDiagram(prev, 'LR') }));
         }}
         onRunSimulation={handleRunSimulation}
-        onToggleTheme={() => setTheme((prev) => (prev === 'dark' ? 'light' : 'dark'))}
+        onToggleTheme={toggle}
       />
     </div>
   );

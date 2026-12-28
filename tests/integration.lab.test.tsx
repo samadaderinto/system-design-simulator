@@ -4,6 +4,7 @@ import { App } from '../src/App';
 it('explores a live board and reopens its stored version', async () => {
   window.localStorage.clear();
   render(<App />);
+    fireEvent.click(screen.getByRole('button', { name: 'New design' }));
   const click = (name: string): void => {
     const dialog = document.querySelector('dialog');
     fireEvent.click(

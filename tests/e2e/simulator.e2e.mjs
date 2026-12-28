@@ -48,6 +48,11 @@ try {
   const page = await context.newPage();
 
   await page.goto(URL, { waitUntil: 'networkidle' });
+  await page.getByRole('button',{name:'New design'}).click();
+  await page.getByLabel('Search components').fill('Redis');
+  await page.getByRole('button',{name:/Redis Cache/}).waitFor();
+  assert(!await page.getByRole('button',{name:/Load Balancer/}).count(),'Search should filter components');
+  await page.getByLabel('Search components').clear();
   await page.getByText('Start with a clean whiteboard').waitFor({ timeout: 5000 });
 
   // Load URL Shortener starter and simulate
@@ -118,6 +123,7 @@ try {
   assert(saveStatus && saveStatus.includes('Saved'), `Expected Saved status, got: ${saveStatus}`);
 
   await page.reload({ waitUntil: 'networkidle' });
+  await page.getByRole('button',{name:'Open URL Shortener'}).click();
   const nodeCount = await page.locator('[data-testid^="canvas-node-"]').count();
   assert(nodeCount >= 4, `Expected persisted nodes after reload, got ${nodeCount}`);
 
@@ -130,6 +136,10 @@ try {
   const mobileCtx = await browser.newContext({ viewport: { width: 390, height: 844 } });
   const mobilePage = await mobileCtx.newPage();
   await mobilePage.goto(URL, { waitUntil: 'networkidle' });
+  await mobilePage.getByRole('button',{name:'New design'}).click();
+  await mobilePage.getByLabel('Diagram title').fill('Mobile');
+  await mobilePage.getByRole('button',{name:'Home',exact:true}).click();
+  await mobilePage.getByRole('button',{name:'Open Mobile'}).click();
   const paletteVisible = await mobilePage.getByLabel('Component Palette').isVisible().catch(() => false);
   assert(!paletteVisible, 'Expected palette sidebar collapsed by default on mobile');
   await mobileCtx.close();

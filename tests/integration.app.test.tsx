@@ -15,12 +15,14 @@ describe('System Design Simulator integration', () => {
 
   it('starts with a clean empty whiteboard and no pre-filled nodes', () => {
     render(<App />);
+    fireEvent.click(screen.getByRole('button', { name: 'New design' }));
     expect(screen.getByText('Start with a clean whiteboard')).toBeInTheDocument();
     expect(screen.queryByTestId(/^canvas-node-/)).not.toBeInTheDocument();
   });
 
   it('loads a starter preset, runs simulation, and displays pass/fail checks', () => {
     render(<App />);
+    fireEvent.click(screen.getByRole('button', { name: 'New design' }));
     fireEvent.click(screen.getByRole('button', { name: 'Try URL Shortener' }));
     expect(screen.getAllByTestId(/^canvas-node-/).length).toBeGreaterThanOrEqual(4);
 
@@ -36,6 +38,7 @@ describe('System Design Simulator integration', () => {
 
   it('closes and reopens both sidebars while preserving the diagram', () => {
     render(<App />);
+    fireEvent.click(screen.getByRole('button', { name: 'New design' }));
     fireEvent.click(screen.getByRole('button', { name: 'Try URL Shortener' }));
     const initialNodeCount = screen.getAllByTestId(/^canvas-node-/).length;
 
@@ -56,6 +59,7 @@ describe('System Design Simulator integration', () => {
 
   it('supports in-place renaming of a node on double-click and undo/redo', () => {
     render(<App />);
+    fireEvent.click(screen.getByRole('button', { name: 'New design' }));
     fireEvent.click(screen.getByRole('button', { name: /App Service/i }));
     const labelButton = screen.getByRole('button', { name: 'App Service' });
     fireEvent.doubleClick(labelButton);
@@ -75,6 +79,7 @@ describe('System Design Simulator integration', () => {
 
   it('toggles dark and light mode classes on the root element', () => {
     render(<App />);
+    fireEvent.click(screen.getByRole('button', { name: 'New design' }));
     const toggle = screen.getByRole('button', { name: /Switch to dark mode/i });
     fireEvent.click(toggle);
     expect(document.documentElement.classList.contains('dark')).toBe(true);
@@ -86,6 +91,7 @@ describe('System Design Simulator integration', () => {
 
   it('selects and disconnects an edge via the disconnect button', () => {
     render(<App />);
+    fireEvent.click(screen.getByRole('button', { name: 'New design' }));
     fireEvent.click(screen.getByRole('button', { name: 'Try URL Shortener' }));
     const edgeEl = screen.getByTestId('canvas-edge-e-1');
     expect(edgeEl).toBeInTheDocument();
@@ -103,6 +109,7 @@ describe('System Design Simulator integration', () => {
 
   it('adds clusters, switches tool/runtime/LB algorithms, and toggles distributed patterns', () => {
     render(<App />);
+    fireEvent.click(screen.getByRole('button', { name: 'New design' }));
     // Add a cluster zone
     fireEvent.click(screen.getByRole('button', { name: 'Region' }));
     expect(screen.getByTestId(/^canvas-cluster-/)).toBeInTheDocument();
@@ -138,6 +145,7 @@ describe('System Design Simulator integration', () => {
 
   it('opens Studio drawer for DB Schema, Calculators, and Command Palette', () => {
     render(<App />);
+    fireEvent.click(screen.getByRole('button', { name: 'New design' }));
     fireEvent.click(screen.getByRole('button', { name: 'Open Studio' }));
     expect(screen.getByRole('dialog', { name: 'Architecture Studio' })).toBeInTheDocument();
 
@@ -157,6 +165,7 @@ describe('System Design Simulator integration', () => {
 
   it('adds ZooKeeper, Service Discovery, and Service Mesh and swaps their tools', () => {
     render(<App />);
+    fireEvent.click(screen.getByRole('button', { name: 'New design' }));
     fireEvent.click(screen.getByRole('button', { name: /ZooKeeper \/ etcd/i }));
     const zkSelect = screen.getByLabelText('Technology / Tool');
     fireEvent.change(zkSelect, { target: { value: 'etcd' } });
@@ -173,6 +182,7 @@ describe('System Design Simulator integration', () => {
 
   it('adds Block Storage and creates an API endpoint with sample JSON payload', () => {
     render(<App />);
+    fireEvent.click(screen.getByRole('button', { name: 'New design' }));
     fireEvent.click(screen.getByRole('button', { name: /Block Storage/i }));
     expect(screen.getByText('AWS EBS (gp3/io2)', { selector: 'span' })).toBeInTheDocument();
 
@@ -186,6 +196,7 @@ describe('System Design Simulator integration', () => {
 
   it('marquee-selects multiple nodes in a box and deletes them with Delete key', () => {
     render(<App />);
+    fireEvent.click(screen.getByRole('button', { name: 'New design' }));
     fireEvent.click(screen.getByRole('button', { name: 'Try URL Shortener' }));
     const initialNodes = screen.getAllByTestId(/^canvas-node-/);
     expect(initialNodes.length).toBeGreaterThanOrEqual(4);
@@ -217,6 +228,7 @@ describe('System Design Simulator integration', () => {
 
   it('switches Redis caching strategy and eviction policy and surfaces strategy risks after simulation', () => {
     render(<App />);
+    fireEvent.click(screen.getByRole('button', { name: 'New design' }));
     fireEvent.click(screen.getByRole('button', { name: 'Try URL Shortener' }));
     fireEvent.pointerDown(screen.getByTestId('canvas-node-n-cache'));
 

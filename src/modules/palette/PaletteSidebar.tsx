@@ -1,10 +1,9 @@
+import { useState } from 'react';
+import { getToolsForKind } from '../../shared/architectureProfiles';
 import { Boxes, Plus, Sparkles, X } from 'lucide-react';
 import { ComponentIcon, COMPONENT_STYLES } from '../../components/ComponentIcon';
 import { CLUSTER_KIND_LABELS } from '../../shared/architectureProfiles';
-import {
-  COMPONENT_CATEGORY_LABELS,
-  COMPONENT_LIST,
-} from '../../shared/catalog';
+import { COMPONENT_CATEGORY_LABELS, COMPONENT_LIST } from '../../shared/catalog';
 import { CHALLENGE_PRESETS } from '../../shared/presets';
 import type {
   ChallengePreset,
@@ -44,6 +43,23 @@ export function PaletteSidebar({
   onAddCluster,
   onLoadPreset,
 }: PaletteSidebarProps) {
+  const [query, search] = useState<string>('');
+  const term = query.trim().toLowerCase();
+  const matches = COMPONENT_LIST.filter((spec) =>
+    [
+      spec.displayName,
+      spec.shortName,
+      spec.kind.replaceAll('_', ' '),
+      COMPONENT_CATEGORY_LABELS[spec.category],
+      ...getToolsForKind(spec.kind).map((tool) => tool.name),
+    ]
+      .join(' ')
+      .toLowerCase()
+      .includes(term),
+  );
+  const zones = CLUSTER_KINDS.filter((kind) =>
+    [kind, CLUSTER_KIND_LABELS[kind]].join(' ').toLowerCase().includes(term),
+  );
   if (!isOpen) {
     return null;
   }
@@ -55,12 +71,8 @@ export function PaletteSidebar({
     >
       <div className="flex items-center justify-between border-b border-slate-200 px-4 py-3 dark:border-slate-800">
         <div>
-          <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
-            Components
-          </h2>
-          <p className="text-xs text-slate-500 dark:text-slate-400">
-            Tap to place on whiteboard
-          </p>
+          <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">Components</h2>
+          <p className="text-xs text-slate-500 dark:text-slate-400">Tap to place on whiteboard</p>
         </div>
         <button
           type="button"
@@ -72,10 +84,32 @@ export function PaletteSidebar({
         </button>
       </div>
 
-      <div className="flex-1 overflow-y-auto px-3 py-3">
+      <div className="px-3 pt-3">
+        <input
+          type="search"
+          aria-label="Search components"
+          placeholder="Search components…"
+          value={query}
+          onChange={(e) => search(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === 'Escape') search('');
+          }}
+          className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-800"
+        />
+      </div>
+      <div key={term} className="flex-1 overflow-y-auto px-3 py-3">
+        {!matches.length && !zones.length && (
+          <p className="text-sm">
+            No matching components.{' '}
+            <button className="underline" onClick={() => search('')}>
+              Clear search
+            </button>
+          </p>
+        )}
         <div className="space-y-4">
           {CATEGORY_ORDER.map((category) => {
-            const items = COMPONENT_LIST.filter((item) => item.category === category);
+            const items = matches.filter((item) => item.category === category);
+            if (!items.length) return null;
             return (
               <section key={category}>
                 <h3 className="mb-1.5 px-1 text-[11px] font-semibold tracking-wider text-slate-500 uppercase dark:text-slate-400">
@@ -114,7 +148,10 @@ export function PaletteSidebar({
           })}
         </div>
 
-        <div className="mt-6 border-t border-slate-200 pt-4 dark:border-slate-800">
+        <div
+          hidden={!zones.length}
+          className="mt-6 border-t border-slate-200 pt-4 dark:border-slate-800"
+        >
           <div className="mb-2 flex items-center gap-1.5 px-1">
             <Boxes className="h-3.5 w-3.5 text-sky-600 dark:text-sky-400" />
             <h3 className="text-[11px] font-semibold tracking-wider text-slate-500 uppercase dark:text-slate-400">
@@ -122,7 +159,7 @@ export function PaletteSidebar({
             </h3>
           </div>
           <div className="grid grid-cols-2 gap-1.5">
-            {CLUSTER_KINDS.map((kind) => (
+            {zones.map((kind) => (
               <button
                 key={kind}
                 type="button"
@@ -136,7 +173,7 @@ export function PaletteSidebar({
           </div>
         </div>
 
-        <div className="mt-6 border-t border-slate-200 pt-4 dark:border-slate-800">
+        <div hidden={!!term} className="mt-6 border-t border-slate-200 pt-4 dark:border-slate-800">
           <div className="mb-2 flex items-center gap-1.5 px-1">
             <Sparkles className="h-3.5 w-3.5 text-indigo-500 dark:text-indigo-400" />
             <h3 className="text-[11px] font-semibold tracking-wider text-slate-500 uppercase dark:text-slate-400">
