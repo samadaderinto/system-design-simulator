@@ -1,5 +1,6 @@
 import { useState, useRef, type ReactElement, type ChangeEvent } from 'react';
 import {
+  Link2, Newspaper, MessagesSquare, Files, FolderOpen, Layers3, type LucideIcon,
   LayoutGrid,
   List,
   Pin,
@@ -18,6 +19,12 @@ import { createDesign, writeDesign, readLibrary, type Design } from '../../servi
 import { parseDiagramJson } from '../../services/storage';
 import type { DiagramState, ThemeMode } from '../../shared/types';
 import './home.css';
+export const templateIcons: Readonly<Record<string, LucideIcon>> = {
+  'url-shortener': Link2,
+  'social-feed': Newspaper,
+  'realtime-chat': MessagesSquare,
+  'airbnb-documents': Files,
+};
 function Preview({ d }: { d: DiagramState }): ReactElement {
   const nodes = new Map(d.nodes.map((n) => [n.id, n]));
   const pts = [...d.nodes, ...d.notes];
@@ -128,7 +135,7 @@ export function Home({ open, theme, toggle }: Props): ReactElement {
       <div className="wrap">
         <header>
           <strong>
-            <span>ST</span> Strata
+            <span><Layers3 aria-hidden="true" /></span> Strata
           </strong>
           <button
             onClick={toggle}
@@ -150,7 +157,9 @@ export function Home({ open, theme, toggle }: Props): ReactElement {
           </div>
         </section>
         <div className="starters">
-          {CHALLENGE_PRESETS.map((p) => (
+          {CHALLENGE_PRESETS.map((p) => {
+            const Icon: LucideIcon = templateIcons[p.id] ?? Network;
+            return (
             <button
               key={p.id}
               onClick={() =>
@@ -164,18 +173,19 @@ export function Home({ open, theme, toggle }: Props): ReactElement {
                 })
               }
             >
-              <Network />
+              <Icon aria-hidden="true" />
               <div>
                 {p.title}
                 <small>{p.difficulty} template</small>
               </div>
             </button>
-          ))}
+          );})}
         </div>
         <section>
           <div className="actions">
             {(['My designs', 'Pinned', 'Trash'] as const).map((v) => (
               <button key={v} aria-pressed={scope === v} onClick={() => filter(v)}>
+                {v === 'My designs' ? <FolderOpen /> : v === 'Pinned' ? <Pin /> : <Trash2 />}
                 {v}
               </button>
             ))}

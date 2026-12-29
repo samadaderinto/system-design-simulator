@@ -9,7 +9,7 @@ function createMainWindow(): BrowserWindow {
     minHeight: 640,
     title: 'Strata',
     backgroundColor: '#020617',
-    titleBarStyle: process.platform === 'darwin' ? 'hiddenInset' : 'default',
+    titleBarStyle: 'default',
     webPreferences: {
       preload: path.join(__dirname, '../preload/index.cjs'),
       contextIsolation: true,

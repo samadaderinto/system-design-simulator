@@ -136,6 +136,8 @@ try {
   const mobileCtx = await browser.newContext({ viewport: { width: 390, height: 844 } });
   const mobilePage = await mobileCtx.newPage();
   await mobilePage.goto(URL, { waitUntil: 'networkidle' });
+  assert(await mobilePage.locator('.starters button svg').count() === 4, 'Expected four template icons');
+  assert(await mobilePage.locator('.library').evaluate(el=>el.scrollWidth===el.clientWidth),'Home overflow');
   await mobilePage.getByRole('button',{name:'New design'}).click();
   await mobilePage.getByLabel('Diagram title').fill('Mobile');
   await mobilePage.getByRole('button',{name:'Home',exact:true}).click();

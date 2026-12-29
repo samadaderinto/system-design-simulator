@@ -4,6 +4,9 @@ import { App } from '../src/App';
 it('flushes immediate navigation, searches and restores an independent board', () => {
   window.localStorage.clear();
   render(<App />);
+  for (const name of ['My designs', 'Pinned', 'Trash']) {
+    expect(screen.getByRole('button', {name}).querySelector('svg')).toBeInTheDocument();
+  }
   const click = (name: string): void => {
     fireEvent.click(screen.getByRole('button', { name }));
   };
