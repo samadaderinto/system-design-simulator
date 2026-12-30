@@ -290,6 +290,77 @@ describe('simulationEngine', () => {
     expect(cold.value.estimatedP95LatencyMs).toBeGreaterThan(hot.value.estimatedP95LatencyMs + 200);
   });
 
+  it('weights the p95 tail by cache hit rate instead of always taking the slowest path', () => {
+    const requirements = {
+      name: 'Cache tail test',
+      targetReadRps: 12000,
+      targetWriteRps: 2000,
+      avgPayloadKb: 4,
+      totalDataSizeGb: 1000,
+      maxP95LatencyMs: 100,
+      minAvailabilityPct: 99.9,
+      peakMultiplier: 1,
+      requireAsyncWrite: false,
+      requireCdnForRead: false,
+    };
+    const build = (cacheHitRate: number | null): DiagramState => ({
+      version: 1,
+      title: 'Cache tail',
+      activeChallengeId: null,
+      nodes: [
+        createNode('c', 'client', 0, 0),
+        createNode('svc', 'service', 200, 0, { config: { replicas: 4, rpsPerReplica: 20000 } }),
+        ...(cacheHitRate === null
+          ? []
+          : [
+              createNode('cache', 'cache', 420, 0, {
+                config: {
+                  replicas: 2,
+                  cacheHitRate,
+                  cacheStrategy: 'cache_aside',
+                  evictionPolicy: 'lru',
+                  latencyMs: 2,
+                },
+              }),
+            ]),
+        createNode('db', 'database_sql', 420, 140, {
+          config: { replicas: 2, rpsPerReplica: 20000, storageGbPerReplica: 4000, latencyMs: 20 },
+        }),
+      ],
+      edges: [
+        { id: 'e1', sourceId: 'c', targetId: 'svc', label: 'HTTPS', protocol: 'HTTPS' },
+        ...(cacheHitRate === null
+          ? []
+          : [{ id: 'e2', sourceId: 'svc', targetId: 'cache', label: 'TCP', protocol: 'TCP' as const }]),
+        { id: 'e3', sourceId: 'svc', targetId: 'db', label: 'TCP', protocol: 'TCP' },
+      ],
+      notes: [],
+      requirements,
+    });
+
+    const noCache = runSimulation(build(null));
+    const lowHit = runSimulation(build(0.6));
+    const highHit = runSimulation(build(0.97));
+
+    expect(noCache.ok && lowHit.ok && highHit.ok).toBe(true);
+    if (!noCache.ok || !lowHit.ok || !highHit.ok) return;
+
+    // A cache that misses 40% of reads cannot move the tail: one read in 2.5 still pays the DB path.
+    expect(lowHit.value.estimatedP95LatencyMs).toBe(noCache.value.estimatedP95LatencyMs);
+    // Absorb 97% of reads and the p95 sits on the cache path instead of the storage path.
+    expect(highHit.value.estimatedP95LatencyMs).toBeLessThan(noCache.value.estimatedP95LatencyMs);
+    // The median follows the same mixture, so p50 is never above p95.
+    expect(highHit.value.estimatedP50LatencyMs).toBeLessThanOrEqual(
+      highHit.value.estimatedP95LatencyMs,
+    );
+    expect(highHit.value.estimatedP99LatencyMs).toBeGreaterThan(
+      highHit.value.estimatedP95LatencyMs,
+    );
+    const latencyCheck = highHit.value.checks.find((c) => c.id === 'check-latency');
+    expect(latencyCheck?.detail).toContain('97% of reads');
+    expect(latencyCheck?.detail).toContain('cache-hit path');
+  });
+
   it('models caching strategies (cache-aside, read-through, write-through, write-behind, write-around) and eviction policies', () => {
     const req = {
       name: 'Cache Strategy Test',
