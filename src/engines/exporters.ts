@@ -1,6 +1,14 @@
 import type { TableSchema } from '../shared/extendedTypes';
 import type { DiagramState, SimulationReport } from '../shared/types';
-import { formatBandwidthMbps, formatLatencyMs, formatPct, formatRps, formatStorageGb, formatUsd } from './format';
+import {
+  formatAvailabilityPct,
+  formatBandwidthMbps,
+  formatLatencyMs,
+  formatPct,
+  formatRps,
+  formatStorageGb,
+  formatUsd,
+} from './format';
 import { generateSqlDdl } from './schemaEngine';
 
 function safeId(raw: string): string {
@@ -65,7 +73,7 @@ export function exportMarkdownRfc(
       `- **Overall**: ${report.overallStatus.toUpperCase()} (${report.scorePct}%)`,
       `- **Estimated p95 Latency**: ${formatLatencyMs(report.estimatedP95LatencyMs)}`,
       `- **Storage Capacity**: ${formatStorageGb(report.totalStorageCapacityGb)}`,
-      `- **Availability**: ${formatPct(report.estimatedAvailabilityPct, 2)}`,
+      `- **Availability**: ${formatAvailabilityPct(report.estimatedAvailabilityPct)}`,
       `- **Bandwidth**: ${formatBandwidthMbps(report.estimatedBandwidthMbps)}`,
       `- **Estimated Cost**: ${formatUsd(report.estimatedMonthlyCostUsd)}`,
       '',
