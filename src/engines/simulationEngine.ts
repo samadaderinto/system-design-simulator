@@ -20,6 +20,7 @@ import type {
   SystemRequirements,
 } from '../shared/types';
 import {
+  formatAvailabilityPct,
   formatBandwidthMbps,
   formatLatencyMs,
   formatPct,
@@ -679,8 +680,8 @@ export function runSimulation(
     targetLabel: `${formatPct(req.minAvailabilityPct, 2)}`,
     actualLabel:
       singlePointOfFailureIds.length > 0
-        ? `${formatPct(estimatedAvailabilityPct, 2)} (${singlePointOfFailureIds.length} SPOF)`
-        : formatPct(estimatedAvailabilityPct, 2),
+        ? `${formatAvailabilityPct(estimatedAvailabilityPct)} (${singlePointOfFailureIds.length} SPOF)`
+        : formatAvailabilityPct(estimatedAvailabilityPct),
     detail:
       singlePointOfFailureIds.length > 0
         ? `Single-replica components risk downtime: ${singlePointOfFailureIds
