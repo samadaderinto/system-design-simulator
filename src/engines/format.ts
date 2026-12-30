@@ -29,6 +29,15 @@ export function formatPct(pct: number, decimals = 2): string {
   return `${pct.toFixed(decimals)}%`;
 }
 
+/**
+ * Availability is a product of many nines, so two decimals round 99.997% up to "100.00%".
+ * Nothing in this model reaches 100%, so keep a third decimal whenever two would claim it.
+ */
+export function formatAvailabilityPct(pct: number): string {
+  const rounded = pct.toFixed(2);
+  return `${rounded === '100.00' && pct < 100 ? pct.toFixed(3) : rounded}%`;
+}
+
 export function formatBandwidthMbps(mbps: number): string {
   if (mbps >= 1000) {
     return `${(mbps / 1000).toFixed(2)} Gbps`;
