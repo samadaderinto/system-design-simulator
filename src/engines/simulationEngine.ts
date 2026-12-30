@@ -339,7 +339,8 @@ function propagateTraffic(
 interface LatencySample {
   readonly latencyMs: number;
   readonly pathIds: readonly string[];
-  readonly weight: number;
+  readonly readWeight: number;
+  readonly writeWeight: number;
 }
 
 interface LatencyProfile {
@@ -360,27 +361,37 @@ function averageEffectiveCacheHitRate(cacheNodes: readonly ArchitectureNode[]): 
   return total / cacheNodes.length;
 }
 
+function sampleWeight(sample: LatencySample): number {
+  return sample.readWeight + sample.writeWeight;
+}
+
 function weightedPercentile(samples: readonly LatencySample[], percentile: number): LatencySample {
   const sorted = [...samples].sort((a, b) => a.latencyMs - b.latencyMs);
-  const totalWeight = sorted.reduce((sum, sample) => sum + sample.weight, 0);
+  const totalWeight = sorted.reduce((sum, sample) => sum + sampleWeight(sample), 0);
   const target = totalWeight * percentile;
   let cumulative = 0;
   for (const sample of sorted) {
-    cumulative += sample.weight;
+    cumulative += sampleWeight(sample);
     if (cumulative >= target) {
       return sample;
     }
   }
-  return sorted[sorted.length - 1] ?? { latencyMs: 0, pathIds: [], weight: 0 };
+  return sorted[sorted.length - 1] ?? { latencyMs: 0, pathIds: [], readWeight: 0, writeWeight: 0 };
 }
 
 /**
  * Builds the latency distribution of a request, not just its slowest path.
  *
- * Each read either stops at a cache (hit) or continues to storage (miss), so the share of
- * traffic that takes each branch follows the effective cache hit rate. Percentiles are read
- * off that weighted mixture: at a 98% hit rate the p95 sits on the cache path, and at 85% it
- * still sits on the storage path because one read in seven misses.
+ * Two things decide which path a request takes. A read either stops at a cache (hit) or
+ * continues to storage (miss), and only reads can hit at all: writes always pay the storage
+ * path. So the mixture is weighted by the read/write split of the target traffic, and the hit
+ * rate is applied to the read share only. That keeps the percentiles honest in both
+ * directions: 97% of reads served from cache moves the p95 onto the cache path when the
+ * workload is mostly reads, and leaves it on the storage path when writes dominate.
+ *
+ * A cache is honoured whether it sits beside storage (service -> cache and service -> db) or
+ * inline in front of it (service -> cache -> db); the inline case treats the cache node as the
+ * end of a hit and the rest of the chain as the miss.
  */
 function findLatencyProfile(
   nodes: readonly ArchitectureNode[],
@@ -388,6 +399,7 @@ function findLatencyProfile(
   metricMap: ReadonlyMap<string, NodeSimulationMetric>,
   reachableIds: ReadonlySet<string>,
   clusters: readonly ClusterZone[],
+  readShare: number,
 ): LatencyProfile {
   const outgoing = new Map<string, string[]>();
   const nodeMap = new Map<string, ArchitectureNode>();
@@ -416,29 +428,51 @@ function findLatencyProfile(
       : nodes.filter((n) => reachableIds.has(n.id)).slice(0, 1);
 
   const samples: LatencySample[] = [];
-  let worstLatencyMs = 0;
+  let worstLatencyMs = -1;
   let worstPathIds: readonly string[] = [];
-  let cacheHitWeight = 0;
+  let cacheHitReadWeight = 0;
+  let totalReadWeight = 0;
   let totalWeight = 0;
 
   const hopLatency = (fromId: string, toId: string): number =>
     computeCrossZoneLatencyMs(clusterByNode.get(fromId), clusterByNode.get(toId));
 
+  const record = (
+    latencyMs: number,
+    pathIds: readonly string[],
+    readWeight: number,
+    writeWeight: number,
+  ): void => {
+    if (readWeight + writeWeight <= 0) {
+      return;
+    }
+    samples.push({ latencyMs, pathIds, readWeight, writeWeight });
+    totalReadWeight += readWeight;
+    totalWeight += readWeight + writeWeight;
+  };
+
   const visit = (
     currentId: string,
     accLatency: number,
     path: readonly string[],
-    weight: number,
+    readWeight: number,
+    writeWeight: number,
     visited: Set<string>,
   ): void => {
     const metric = metricMap.get(currentId);
     const node = nodeMap.get(currentId);
-    if (!metric || !node || weight <= 0) {
+    if (!metric || !node || readWeight + writeWeight <= 0) {
       return;
     }
     const latency = accLatency + metric.estimatedLatencyMs;
     const nextPath = [...path, currentId];
-    if (latency > worstLatencyMs) {
+    // A zero-latency graph still has a path: take the first node, and on ties prefer the
+    // deeper path so a chain of 0 ms hops is not recorded as its client alone.
+    if (
+      worstPathIds.length === 0 ||
+      latency > worstLatencyMs ||
+      (latency === worstLatencyMs && nextPath.length > worstPathIds.length)
+    ) {
       worstLatencyMs = latency;
       worstPathIds = nextPath;
     }
@@ -450,8 +484,7 @@ function findLatencyProfile(
       return target !== undefined && target.kind !== 'worker';
     });
     if (children.length === 0) {
-      samples.push({ latencyMs: latency, pathIds: nextPath, weight });
-      totalWeight += weight;
+      record(latency, nextPath, readWeight, writeWeight);
       return;
     }
     const childNodes = children
@@ -461,49 +494,79 @@ function findLatencyProfile(
     const storageChildren = childNodes.filter((n) => COMPONENT_SPECS[n.kind].canStoreData);
     visited.add(currentId);
     if (cacheChildren.length > 0 && storageChildren.length > 0) {
+      // Cache beside storage: reads split hit/miss, writes only ever take the storage path.
       const hitRate = Math.min(0.99, Math.max(0, averageEffectiveCacheHitRate(cacheChildren)));
+      const hitReadWeight = readWeight * hitRate;
+      cacheHitReadWeight += hitReadWeight;
       for (const cacheNode of cacheChildren) {
         const cacheMetric = metricMap.get(cacheNode.id);
         const hitLatency =
           latency + (cacheMetric?.estimatedLatencyMs ?? 0) + hopLatency(currentId, cacheNode.id);
         const hitPath = [...nextPath, cacheNode.id];
-        const hitWeight = (weight * hitRate) / cacheChildren.length;
-        samples.push({ latencyMs: hitLatency, pathIds: hitPath, weight: hitWeight });
-        totalWeight += hitWeight;
-        cacheHitWeight += hitWeight;
+        record(hitLatency, hitPath, hitReadWeight / cacheChildren.length, 0);
         if (hitLatency > worstLatencyMs) {
           worstLatencyMs = hitLatency;
           worstPathIds = hitPath;
         }
       }
+      const missReadWeight = readWeight - hitReadWeight;
       for (const storageNode of storageChildren) {
         visit(
           storageNode.id,
           latency + hopLatency(currentId, storageNode.id),
           nextPath,
-          (weight * (1 - hitRate)) / storageChildren.length,
+          missReadWeight / storageChildren.length,
+          writeWeight / storageChildren.length,
+          visited,
+        );
+      }
+    } else if (COMPONENT_SPECS[node.kind].canCache && storageChildren.length > 0) {
+      // Cache inline in front of storage: a hit ends at this node, a miss (and every write)
+      // carries on down the chain and pays the storage hop.
+      const hitRate = Math.min(0.99, Math.max(0, getEffectiveCacheHitRate(node)));
+      const hitReadWeight = readWeight * hitRate;
+      cacheHitReadWeight += hitReadWeight;
+      record(latency, nextPath, hitReadWeight, 0);
+      const missReadWeight = readWeight - hitReadWeight;
+      for (const childId of children) {
+        visit(
+          childId,
+          latency + hopLatency(currentId, childId),
+          nextPath,
+          missReadWeight / children.length,
+          writeWeight / children.length,
           visited,
         );
       }
     } else {
       for (const childId of children) {
-        visit(childId, latency + hopLatency(currentId, childId), nextPath, weight / children.length, visited);
+        visit(
+          childId,
+          latency + hopLatency(currentId, childId),
+          nextPath,
+          readWeight / children.length,
+          writeWeight / children.length,
+          visited,
+        );
       }
     }
     visited.delete(currentId);
   };
 
+  const startReadWeight = Math.min(1, Math.max(0, readShare));
   for (const start of starts) {
-    visit(start.id, 0, [], 1 / Math.max(1, starts.length), new Set<string>());
+    const share = 1 / Math.max(1, starts.length);
+    visit(start.id, 0, [], startReadWeight * share, (1 - startReadWeight) * share, new Set<string>());
   }
 
   if (samples.length === 0 || totalWeight <= 0) {
+    const fallbackLatencyMs = Math.max(0, worstLatencyMs);
     return {
-      p50LatencyMs: worstLatencyMs,
-      p95LatencyMs: worstLatencyMs,
-      p99LatencyMs: worstLatencyMs,
+      p50LatencyMs: fallbackLatencyMs,
+      p95LatencyMs: fallbackLatencyMs,
+      p99LatencyMs: fallbackLatencyMs,
       p95PathIds: worstPathIds,
-      worstLatencyMs,
+      worstLatencyMs: fallbackLatencyMs,
       worstPathIds,
       cacheHitSharePct: 0,
     };
@@ -516,7 +579,8 @@ function findLatencyProfile(
     p95PathIds: weightedPercentile(samples, 0.95).pathIds,
     worstLatencyMs,
     worstPathIds,
-    cacheHitSharePct: Math.round((cacheHitWeight / totalWeight) * 100),
+    cacheHitSharePct:
+      totalReadWeight > 0 ? Math.round((cacheHitReadWeight / totalReadWeight) * 100) : 0,
   };
 }
 
@@ -662,7 +726,9 @@ export function runSimulation(
     metricMap.set(node.id, metric);
   }
 
-  const latencyProfile = findLatencyProfile(nodes, edges, metricMap, reachableIds, clusters);
+  const targetTotalRps = req.targetReadRps + req.targetWriteRps;
+  const readShare = targetTotalRps > 0 ? req.targetReadRps / targetTotalRps : 1;
+  const latencyProfile = findLatencyProfile(nodes, edges, metricMap, reachableIds, clusters, readShare);
   const estimatedP95LatencyMs = Math.round(latencyProfile.p95LatencyMs * 1.15);
 
   let availabilityFactor = 1;
@@ -743,10 +809,17 @@ export function runSimulation(
   });
 
   // 3. p95 Latency
+  // A hit path ends at the cache it was served from, so read the attribution off the p95 path
+  // itself rather than comparing latencies: another slow branch can make a storage path the
+  // worst path without the p95 having landed on it.
+  const p95EndNode = nodes.find(
+    (n) => n.id === latencyProfile.p95PathIds[latencyProfile.p95PathIds.length - 1],
+  );
+  const p95EndsAtCache = p95EndNode !== undefined && COMPONENT_SPECS[p95EndNode.kind].canCache;
   const cacheTailNote =
     latencyProfile.cacheHitSharePct > 0
       ? ` Cache hits cover ${latencyProfile.cacheHitSharePct}% of reads, so the p95 sits on the ${
-          latencyProfile.p95LatencyMs < latencyProfile.worstLatencyMs ? 'cache-hit' : 'cache-miss'
+          p95EndsAtCache ? 'cache-hit' : 'cache-miss'
         } path.`
       : '';
 
@@ -775,8 +848,7 @@ export function runSimulation(
     recommendation:
       latencyStatus === 'pass'
         ? 'Latency is within the target SLA.'
-        : latencyProfile.cacheHitSharePct > 0 &&
-            latencyProfile.p95LatencyMs >= latencyProfile.worstLatencyMs
+        : latencyProfile.cacheHitSharePct > 0 && !p95EndsAtCache
           ? `Caching absorbs ${latencyProfile.cacheHitSharePct}% of reads, so the tail still reaches storage: raise the hit rate (larger cache, better eviction) or add read replicas.`
           : 'Add Redis caching/CDN on the read path, reduce sync hops, or scale overloaded nodes.',
     affectedNodeIds: latencyProfile.p95PathIds,
