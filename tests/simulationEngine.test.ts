@@ -44,6 +44,29 @@ describe('simulationEngine', () => {
     );
   });
 
+  it('never rounds an availability below 100% up to a perfect 100.00%', () => {
+    const preset = CHALLENGE_PRESETS.find((p) => p.id === 'url-shortener');
+    expect(preset).toBeDefined();
+    if (!preset) return;
+
+    const result = runSimulation({
+      version: 1,
+      title: preset.title,
+      activeChallengeId: preset.id,
+      nodes: preset.starterNodes,
+      edges: preset.starterEdges,
+      notes: [],
+      requirements: preset.requirements,
+    });
+
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+
+    expect(result.value.estimatedAvailabilityPct).toBeLessThan(100);
+    const availability = result.value.checks.find((c) => c.id === 'check-availability');
+    expect(availability?.actualLabel).toBe('99.997%');
+  });
+
   it('flags overloaded services, insufficient non-sharded storage, and SPOFs', () => {
     const diagram: DiagramState = {
       version: 1,
