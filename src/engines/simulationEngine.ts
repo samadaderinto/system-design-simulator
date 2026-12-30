@@ -370,7 +370,9 @@ function findCriticalPath(
       ? clientStarts
       : nodes.filter((n) => reachableIds.has(n.id)).slice(0, 1);
 
-  let bestLatency = 0;
+  // A zero-latency graph still has a path, so seed below any real latency and take the first
+  // path found rather than only a strictly longer one.
+  let bestLatency = -1;
   let bestPath: string[] = [];
 
   const dfs = (currentId: string, accLatency: number, path: string[], visited: Set<string>): void => {
@@ -390,7 +392,7 @@ function findCriticalPath(
     });
 
     if (neighbors.length === 0) {
-      if (nextLatency > bestLatency) {
+      if (bestPath.length === 0 || nextLatency > bestLatency) {
         bestLatency = nextLatency;
         bestPath = nextPath;
       }
@@ -677,7 +679,7 @@ export function runSimulation(
     category: 'availability',
     title: 'Availability & Fault Tolerance',
     status: availStatus,
-    targetLabel: `${formatPct(req.minAvailabilityPct, 2)}`,
+    targetLabel: formatAvailabilityPct(req.minAvailabilityPct),
     actualLabel:
       singlePointOfFailureIds.length > 0
         ? `${formatAvailabilityPct(estimatedAvailabilityPct)} (${singlePointOfFailureIds.length} SPOF)`
