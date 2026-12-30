@@ -13,9 +13,9 @@ import {
   REPLICATION_TRADEOFFS,
 } from '../../engines/failureTradeoffEngine';
 import {
+  formatAvailabilityPct,
   formatBandwidthMbps,
   formatLatencyMs,
-  formatPct,
   formatRps,
   formatStorageGb,
   formatUsd,
@@ -1091,7 +1091,7 @@ export function InspectorSidebar({
                       Availability
                     </div>
                     <div className="text-xs font-semibold text-slate-900 dark:text-slate-100">
-                      {formatPct(report.estimatedAvailabilityPct, 2)}
+                      {formatAvailabilityPct(report.estimatedAvailabilityPct)}
                     </div>
                   </div>
                   <div className="rounded-lg border border-slate-200 bg-slate-50 p-2.5 dark:border-slate-800 dark:bg-slate-800/40">
